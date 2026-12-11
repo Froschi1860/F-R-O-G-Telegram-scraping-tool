@@ -1,7 +1,7 @@
 # Baustein 1: Messvalidität, Datenmodell, Provenienz
 
 Dieses Dokument beschreibt die mit Baustein 1 eingeführte Datenhaltung von
-F-R-O-G (Version `1.1.0.dev1`): Architektur, Datenwörterbuch,
+F-R-O-G (Version `1.1.0`): Architektur, Datenwörterbuch,
 Operationalisierungen, Pseudonymisierung beim Export, Migration von v1.0 und die
 Arbeitsschritte auf GitHub.
 

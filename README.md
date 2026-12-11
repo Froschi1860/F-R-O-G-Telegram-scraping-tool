@@ -114,7 +114,13 @@ python build.py         # build the executable into dist/F-R-O-G.exe
 Tests: `pip install -r requirements-test.txt`, then `pytest` and `mypy`.
 
 ## Cite as
-Fröschl, F., & Primig, F. (2023). F-R-O-G Telegram scraping tool (Version 1.0.0). https://github.com/Froschi1860/F-R-O-G-Telegram-scraping-tool/tree/main
+Please cite the software version you used and, where possible, the software paper:
+
+- Fröschl, F., & Primig, F. (2026). *F-R-O-G Telegram scraping tool* (Version 1.1.0) [Computer software]. https://github.com/Froschi1860/F-R-O-G-Telegram-scraping-tool
+- Fröschl, F., & Primig, F. (2023). *F-R-O-G Telegram scraping tool* (Version 1.0.0) [Computer software]. https://github.com/Froschi1860/F-R-O-G-Telegram-scraping-tool
+- Primig, F., & Fröschl, F. (2024). Introducing the FROG tool for gathering Telegram data. *Mobile Media & Communication, 12*(2), 449–453. https://doi.org/10.1177/20501579241244973
+
+GitHub's "Cite this repository" button (from `CITATION.cff`) gives the current version in APA and BibTeX. Changes between versions are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Credits
 ### Code Development
