@@ -341,7 +341,111 @@ CREATE TRIGGER messages_fts_update AFTER UPDATE OF text ON messages BEGIN
 END;
 """
 
+
+_PROFILES = """
+-- Profiles of users, groups and channels attached to collected messages.
+-- Descriptive fields are versioned; volatile fields hold the latest value.
+
+CREATE TABLE peer_profiles (
+    peer_type          TEXT NOT NULL CHECK (peer_type IN ('user', 'chat', 'channel')),
+    peer_id            INTEGER NOT NULL,
+    first_seen_at      TEXT NOT NULL,
+    first_seen_run_id  TEXT REFERENCES scrape_runs (run_id) ON DELETE SET NULL,
+    last_seen_at       TEXT NOT NULL,
+    current_version    INTEGER NOT NULL,
+    profile_hash       TEXT NOT NULL,
+    username           TEXT,
+    usernames_json     TEXT,
+    first_name         TEXT,
+    last_name          TEXT,
+    title              TEXT,
+    phone              TEXT,
+    is_bot             INTEGER,
+    is_verified        INTEGER,
+    is_premium         INTEGER,
+    is_scam            INTEGER,
+    is_fake            INTEGER,
+    is_deleted         INTEGER,
+    is_restricted      INTEGER,
+    is_support         INTEGER,
+    is_forbidden       INTEGER,
+    restriction_json   TEXT,
+    has_photo          INTEGER,
+    photo_id           INTEGER,
+    lang_code          TEXT,
+    is_broadcast       INTEGER,
+    is_megagroup       INTEGER,
+    is_gigagroup       INTEGER,
+    is_forum           INTEGER,
+    has_signatures     INTEGER,
+    has_linked_chat    INTEGER,
+    has_geo            INTEGER,
+    noforwards         INTEGER,
+    join_to_send       INTEGER,
+    join_request       INTEGER,
+    is_deactivated     INTEGER,
+    date_utc           TEXT,
+    is_min             INTEGER NOT NULL,
+    participants_count INTEGER,
+    bot_active_users   INTEGER,
+    boost_level        INTEGER,
+    status_kind        TEXT,
+    last_online_utc    TEXT,
+    status_observed_at TEXT,
+    PRIMARY KEY (peer_type, peer_id)
+);
+CREATE INDEX idx_profiles_username ON peer_profiles (username);
+
+CREATE TABLE peer_profile_versions (
+    peer_type          TEXT NOT NULL,
+    peer_id            INTEGER NOT NULL,
+    version            INTEGER NOT NULL,
+    observed_at        TEXT NOT NULL,
+    run_id             TEXT REFERENCES scrape_runs (run_id) ON DELETE SET NULL,
+    profile_hash       TEXT NOT NULL,
+    username           TEXT,
+    usernames_json     TEXT,
+    first_name         TEXT,
+    last_name          TEXT,
+    title              TEXT,
+    phone              TEXT,
+    is_bot             INTEGER,
+    is_verified        INTEGER,
+    is_premium         INTEGER,
+    is_scam            INTEGER,
+    is_fake            INTEGER,
+    is_deleted         INTEGER,
+    is_restricted      INTEGER,
+    is_support         INTEGER,
+    is_forbidden       INTEGER,
+    restriction_json   TEXT,
+    has_photo          INTEGER,
+    photo_id           INTEGER,
+    lang_code          TEXT,
+    is_broadcast       INTEGER,
+    is_megagroup       INTEGER,
+    is_gigagroup       INTEGER,
+    is_forum           INTEGER,
+    has_signatures     INTEGER,
+    has_linked_chat    INTEGER,
+    has_geo            INTEGER,
+    noforwards         INTEGER,
+    join_to_send       INTEGER,
+    join_request       INTEGER,
+    is_deactivated     INTEGER,
+    date_utc           TEXT,
+    raw_json           TEXT NOT NULL,
+    PRIMARY KEY (peer_type, peer_id, version),
+    FOREIGN KEY (peer_type, peer_id)
+        REFERENCES peer_profiles (peer_type, peer_id) ON DELETE CASCADE
+);
+
+ALTER TABLE scrape_run_channels ADD COLUMN profiles_new INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE scrape_run_channels ADD COLUMN profiles_changed INTEGER NOT NULL DEFAULT 0;
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline", _BASELINE),
     Migration(2, "fulltext_fts5", _FULLTEXT),
+    Migration(3, "peer_profiles", _PROFILES),
 )

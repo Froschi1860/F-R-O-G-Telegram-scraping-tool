@@ -63,6 +63,29 @@ def _mentions(row: Row, privacy: ExportPrivacy) -> Row:
     return row
 
 
+_PROFILE_IDENTIFYING = (
+    "username",
+    "usernames_json",
+    "first_name",
+    "last_name",
+    "photo_id",
+)
+
+
+def _profiles(row: Row, privacy: ExportPrivacy) -> Row:
+    """Users: pseudonymised ID; names etc. removed (bots keep their public names)."""
+    if row["peer_type"] != "user" or not privacy.enabled:
+        return row
+    row["peer_id"] = privacy.user(row["peer_id"])
+    row["phone"] = None
+    if not row["is_bot"]:
+        for column in _PROFILE_IDENTIFYING:
+            row[column] = None
+    if "raw_json" in row:
+        row["raw_json"] = None
+    return row
+
+
 def _legacy_imports(row: Row, privacy: ExportPrivacy) -> Row:
     # Local file system paths of the researcher are not part of the dataset.
     row["source_path"] = PureWindowsPath(str(row["source_path"])).name
@@ -141,6 +164,21 @@ TABLES: tuple[TableSpec, ...] = (
         "message_hashtags",
         "SELECT * FROM message_hashtags ORDER BY channel_id, message_id, position",
         "Hashtags and cashtags (case-folded).",
+    ),
+    TableSpec(
+        "peer_profiles",
+        "SELECT *, CASE WHEN peer_type = 'user' THEN peer_id / 100000000 END AS id_bucket "
+        "FROM peer_profiles ORDER BY peer_type, peer_id",
+        "Current profile of every user, group and channel delivered with the messages "
+        "(flags, names, member counts, online status); id_bucket = user ID / 10^8.",
+        _profiles,
+    ),
+    TableSpec(
+        "peer_profile_versions",
+        "SELECT *, CASE WHEN peer_type = 'user' THEN peer_id / 100000000 END AS id_bucket "
+        "FROM peer_profile_versions ORDER BY peer_type, peer_id, version",
+        "Every observed change of a profile (e.g. username changes, scam/fake labels).",
+        _profiles,
     ),
     TableSpec(
         "scrape_runs",

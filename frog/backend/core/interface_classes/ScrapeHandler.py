@@ -38,6 +38,7 @@ class ScrapeHandler:
             "full_recheck": False,  # re-request every stored message (deletion audit)
             "max_rechecks_per_channel": 5000,
             "date_bounds_timezone": "UTC",  # timezone of start/end date in the config
+            "collect_profiles": True,  # store user/group/channel profiles sent with messages
         }
 
     def scraper_queue(self) -> Queue:
@@ -164,6 +165,7 @@ class ScrapeHandler:
             "full_recheck": False,  # re-request every stored message (deletion audit)
             "max_rechecks_per_channel": 5000,
             "date_bounds_timezone": "UTC",  # timezone of start/end date in the config
+            "collect_profiles": True,  # store user/group/channel profiles sent with messages
         }
 
     def scraper_done(self, phone: str) -> None:

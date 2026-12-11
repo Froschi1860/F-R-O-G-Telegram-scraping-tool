@@ -45,6 +45,8 @@ class IngestStats:
     reappeared: int = 0
     moderation_changes: int = 0
     deleted: int = 0
+    profiles_new: int = 0
+    profiles_changed: int = 0
 
     def merge(self, other: IngestStats) -> None:
         for field in fields(self):

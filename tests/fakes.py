@@ -8,6 +8,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from types import SimpleNamespace
+
+from telethon import utils
+from telethon._updates import EntityCache
 from telethon.errors import ChannelPrivateError, FloodWaitError
 from telethon.tl import types
 
@@ -90,6 +94,8 @@ class FakeChannel:
     messages: dict[int, Any] = field(default_factory=dict)
     private: bool = False
     flood_wait: int | None = None
+    # Users/channels Telegram delivers alongside the messages (response "users"/"chats").
+    entities: list[Any] = field(default_factory=list)
 
     def add(self, message: Any) -> None:
         self.messages[message.id] = message
@@ -147,7 +153,7 @@ class FakeTelegramClient:
             }
         )
         if ids is not None:
-            return [channel.messages.get(message_id) for message_id in ids]
+            return self._attach(channel, [channel.messages.get(i) for i in ids])
         selected = []
         for message in sorted(
             channel.messages.values(), key=lambda m: m.id, reverse=True
@@ -161,7 +167,17 @@ class FakeTelegramClient:
             if offset_date is not None and message.date >= offset_date:
                 continue
             selected.append(message)
-        return selected[: limit or None]
+        return self._attach(channel, selected[: limit or None])
+
+    @staticmethod
+    def _attach(channel: FakeChannel, messages: list[Any]) -> list[Any]:
+        """Attach entities exactly like Telethon does (real ``_finish_init``)."""
+        stub = SimpleNamespace(_self_id=1, _mb_entity_cache=EntityCache())
+        known = {utils.get_peer_id(e): e for e in [channel.entity(), *channel.entities]}
+        for message in messages:
+            if message is not None and hasattr(message, "_finish_init"):
+                message._finish_init(stub, known, None)
+        return messages
 
 
 class Clock:
@@ -205,3 +221,39 @@ def legacy_message_dict(message: Any) -> dict[str, Any]:
 
     result: dict[str, Any] = json.loads(json.dumps(rename(data), default=encode))
     return result
+
+
+def make_user(
+    user_id: int,
+    *,
+    username: str | None = None,
+    first_name: str | None = "First",
+    last_name: str | None = None,
+    phone: str | None = None,
+    bot: bool | None = None,
+    premium: bool | None = None,
+    scam: bool | None = None,
+    verified: bool | None = None,
+    is_min: bool | None = None,
+    status: Any = None,
+    photo_id: int | None = None,
+) -> types.User:
+    return types.User(
+        id=user_id,
+        access_hash=123456789,
+        username=username,
+        first_name=first_name,
+        last_name=last_name,
+        phone=phone,
+        bot=bot,
+        premium=premium,
+        scam=scam,
+        verified=verified,
+        min=is_min,
+        status=status,
+        photo=(
+            types.UserProfilePhoto(photo_id=photo_id, dc_id=2)
+            if photo_id is not None
+            else None
+        ),
+    )

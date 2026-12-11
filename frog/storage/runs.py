@@ -187,8 +187,8 @@ def finish_channel(
             "UPDATE scrape_run_channels SET status = ?, finished_at = ?, stop_reason = ?, "
             "watermark_after = ?, new_messages = ?, refetched_messages = ?, "
             "rechecked_messages = ?, edited_messages = ?, deleted_messages = ?, "
-            "reappeared_messages = ?, moderation_changes = ?, error_type = ?, "
-            "error_message = ? WHERE id = ?",
+            "reappeared_messages = ?, moderation_changes = ?, profiles_new = ?, "
+            "profiles_changed = ?, error_type = ?, error_message = ? WHERE id = ?",
             (
                 status,
                 to_utc_iso(finished_at),
@@ -201,6 +201,8 @@ def finish_channel(
                 stats.deleted,
                 stats.reappeared,
                 stats.moderation_changes,
+                stats.profiles_new,
+                stats.profiles_changed,
                 error_type,
                 error_message,
                 row_id,
@@ -262,7 +264,9 @@ def run_summary(db: Database, run_id: str) -> RunSummary:
         "COALESCE(SUM(edited_messages), 0) AS edited_messages, "
         "COALESCE(SUM(deleted_messages), 0) AS deleted_messages, "
         "COALESCE(SUM(reappeared_messages), 0) AS reappeared_messages, "
-        "COALESCE(SUM(moderation_changes), 0) AS moderation_changes "
+        "COALESCE(SUM(moderation_changes), 0) AS moderation_changes, "
+        "COALESCE(SUM(profiles_new), 0) AS profiles_new, "
+        "COALESCE(SUM(profiles_changed), 0) AS profiles_changed "
         "FROM scrape_run_channels WHERE run_id = ?",
         (run_id,),
     ).fetchone()
@@ -318,7 +322,10 @@ def methods_summary(db: Database, run_id: str) -> str:
             f"{summary.totals['edited_messages']} edits, "
             f"{summary.totals['deleted_messages']} disappearances (deletions) and "
             f"{summary.totals['moderation_changes']} changes in platform moderation "
-            "state were detected."
+            "state were detected. Profiles of users, groups and channels delivered "
+            "by Telegram together with the messages were stored without additional "
+            f"requests ({summary.totals['profiles_new']} new profiles, "
+            f"{summary.totals['profiles_changed']} profile changes)."
         ),
         "",
         (

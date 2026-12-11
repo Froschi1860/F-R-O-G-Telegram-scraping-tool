@@ -33,6 +33,9 @@ PSEUDONYMIZED_FIELDS: tuple[str, ...] = (
     "message_versions.raw_json: every user_id, inviter_id and users list, hidden "
     "forward names, contact cards (phone, names, vCard removed)",
     "channel metadata: channel_users",
+    "peer_profiles / peer_profile_versions for users: peer_id pseudonymised; username, "
+    "usernames, first and last name, phone, profile photo ID and raw JSON removed "
+    "(bots keep username and name, because bots are services, not persons)",
 )
 
 NOT_PSEUDONYMIZED: tuple[str, ...] = (
@@ -41,6 +44,9 @@ NOT_PSEUDONYMIZED: tuple[str, ...] = (
     "Channel and group IDs, usernames and titles",
     "Signatures of channel posts (post_author), which may be names of real persons",
     "Bot IDs (via_bot_id), media identifiers, URLs, engagement figures, timestamps",
+    "Profiles of channels and groups (titles, usernames, flags, member counts)",
+    "Account variables of users: bot, premium, verified, scam, fake, deleted, "
+    "restricted and support flags, language, online status and the coarse ID bucket",
 )
 
 
@@ -76,6 +82,24 @@ EXPLANATION: tuple[ExplanationSection, ...] = (
             "user counts, networks and longitudinal analyses keep working.",
             "Method: HMAC-SHA256 keyed hash, truncated to 80 bits. A plain hash "
             "would not be sufficient because Telegram IDs are enumerable numbers.",
+        ),
+    ),
+    ExplanationSection(
+        "User profiles",
+        (
+            "FROG stores the profiles Telegram sends together with the messages "
+            "(no extra requests): flags such as bot, premium, verified, scam, fake, "
+            "deleted and restricted, language, online status, names and usernames. "
+            "Changes are kept as versions.",
+            "In pseudonymised exports the user ID becomes the same u_ pseudonym as in "
+            "all other tables, so profile variables can be joined to messages. Names, "
+            "usernames, phone numbers, profile photo IDs and the raw profile JSON are "
+            "removed. Bots keep username and name.",
+            "id_bucket is the user ID divided by 100 million (rounded down). User IDs "
+            "grow roughly with registration time (observed, not documented by "
+            "Telegram), so the bucket keeps a coarse account-age ordering without "
+            "revealing the ID. FROG does not convert it into dates because no "
+            "validated calibration exists; it is exported in both modes.",
         ),
     ),
     ExplanationSection(

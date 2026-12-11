@@ -28,6 +28,11 @@ from frog.collection.normalize import (
     normalize_message,
     tl_kind,
 )
+from frog.collection.profiles import (
+    PeerProfile,
+    profile_from_entity,
+    profiles_from_messages,
+)
 from frog.collection.timeutil import day_bounds_utc, ensure_utc, utc_now
 from frog.storage import channels as channel_store
 from frog.storage.database import Database
@@ -39,6 +44,7 @@ from frog.storage.messages import (
     record_missing,
     record_observations,
 )
+from frog.storage.profiles import record_profiles
 from frog.storage.runs import finish_channel, start_channel
 
 TELEGRAM_IDS_PER_REQUEST = 100
@@ -63,6 +69,7 @@ class CollectionConfig:
     full_recheck: bool = False
     max_rechecks_per_channel: int = 5000
     date_bounds_timezone: str = "UTC"
+    collect_profiles: bool = True
 
     def __post_init__(self) -> None:
         if not 1 <= self.batch_size <= TELEGRAM_IDS_PER_REQUEST:
@@ -97,6 +104,7 @@ class CollectionConfig:
             full_recheck=bool(cfg.get("full_recheck", False)),
             max_rechecks_per_channel=int(cfg.get("max_rechecks_per_channel", 5000)),
             date_bounds_timezone=str(cfg.get("date_bounds_timezone", "UTC")),
+            collect_profiles=bool(cfg.get("collect_profiles", True)),
         )
 
 
@@ -171,6 +179,11 @@ async def collect_channel(
             username=getattr(entity, "username", None),
             title=getattr(entity, "title", None),
         )
+        channel_profile = (
+            profile_from_entity(entity) if config.collect_profiles else None
+        )
+        if channel_profile is not None:
+            _store_profiles(db, [channel_profile], run_id, clock(), result)
         observed_ids = await _fetch_new(
             db,
             client,
@@ -307,6 +320,10 @@ async def _fetch_new(
                     db, channel_id, normalized, run_id=run_id, observed_at=scraped_at
                 )
             )
+        if config.collect_profiles:
+            _store_profiles(
+                db, profiles_from_messages(messages), run_id, scraped_at, result
+            )
         for message in messages:
             observed.add(int(message.id))
             max_seen = max(max_seen, int(message.id))
@@ -375,10 +392,28 @@ async def _recheck(
                     recheck=True,
                 )
             )
+        if config.collect_profiles:
+            _store_profiles(
+                db, profiles_from_messages(found), run_id, observed_at, result
+            )
         if missing:
             result.stats.deleted += record_missing(
                 db, channel_id, missing, run_id=run_id, observed_at=observed_at
             )
+
+
+def _store_profiles(
+    db: Database,
+    profiles: list[PeerProfile],
+    run_id: str,
+    observed_at: datetime,
+    result: ChannelCollectionResult,
+) -> None:
+    if not profiles:
+        return
+    stats = record_profiles(db, profiles, run_id=run_id, observed_at=observed_at)
+    result.stats.profiles_new += stats.new
+    result.stats.profiles_changed += stats.changed
 
 
 def _as_dict(message: Any) -> Any:

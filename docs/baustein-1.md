@@ -16,12 +16,14 @@ frog/
 │   ├── pseudonymize.py      # HMAC-Pseudonymisierung (nur für Exporte und Account-Labels)
 │   ├── telegram_links.py    # URL → Domain, t.me-/tg://-Links (Schneeball-Basis)
 │   ├── normalize.py         # Telethon-/Legacy-Dict → NormalizedMessage + Fingerprints
+│   ├── profiles.py          # Profile von Nutzern, Gruppen, Kanälen aus mitgelieferten Entities
 │   └── collector.py         # Kanal erheben: neue Nachrichten, Re-Checks, Löschungen
 ├── storage/                 # Persistenz
 │   ├── schema.py            # versioniertes SQL-Schema (Migrationen 1–2, inkl. FTS5)
 │   ├── database.py          # Verbindung pro Thread, WAL, Transaktionen, Migrationen
 │   ├── channels.py          # Kanäle, Referenzen, Name-ID-Map, Watermark
 │   ├── messages.py          # Ingest: Versionen, Snapshots, Events, Re-Check-Plan
+│   ├── profiles.py          # Profil-Speicherung: aktueller Stand + Versionen
 │   ├── runs.py              # Provenienz: Runs, Seeds, Kanal-Ergebnisse, Methodentext
 │   ├── privacy.py           # Export-Option: Regeln, Schlüsselmodi, Erklärtext (UI + README)
 │   ├── dataset_export.py    # Forschungsdatensatz: alle Tabellen als CSV + manifest + README
@@ -104,6 +106,13 @@ zeitlichen. Kennungen werden so gespeichert, wie Telegram sie liefert:
 Views für die direkte Analyse: `v_engagement_latest` (letzter Snapshot je
 Nachricht) und `v_forward_edges` (Kanal-zu-Kanal-Forward-Kanten).
 
+### Profile von Nutzern, Gruppen und Kanälen
+
+| Tabelle | Inhalt |
+|---|---|
+| `peer_profiles` | aktueller Stand je `peer_type` + `peer_id`. Nutzer: `username`, `usernames_json`, `first_name`, `last_name`, `phone` (nur wenn sichtbar), `is_bot`, `is_premium`, `is_verified`, `is_scam`, `is_fake`, `is_deleted`, `is_restricted` (+ `restriction_json`), `is_support`, `has_photo`/`photo_id`, `lang_code`, `bot_active_users` (monatliche Bot-Nutzer), `status_kind` (`online`, `offline`, `recently`, `last_week`, `last_month`, `long_ago`) und `last_online_utc`. Kanäle und Gruppen: `title`, `username`, `is_broadcast`, `is_megagroup`, `is_gigagroup`, `is_forum`, `has_signatures`, `has_linked_chat`, `has_geo`, `noforwards`, `join_to_send`, `join_request`, `participants_count`, `boost_level`, `date_utc`, `is_forbidden`, `is_deactivated`. Außerdem `is_min`, `first_seen_at`, `last_seen_at` |
+| `peer_profile_versions` | eine Zeile pro beschreibender Änderung (z. B. neuer Username, Scam-Label, Verifizierung) inkl. Roh-JSON |
+
 ### Kanäle und Provenienz
 
 | Tabelle | Inhalt |
@@ -165,6 +174,31 @@ Gewollte Grenzen (Startdatum, Höchstzahl) setzen sie weiter, wie in v1.0
 dokumentiert. Ältere Bereiche holt man mit `force_full` nach. `stop_reason`
 dokumentiert den Grund pro Kanal und Lauf.
 
+**Profile.** Telegram liefert mit jedem Nachrichten-Batch die beteiligten
+Nutzer, Gruppen und Kanäle mit: Absender, Forward-Herkunft, Inline-Bot,
+verknüpfte Diskussionsgruppe, Nutzer in Service-Nachrichten und den Kanal
+selbst. FROG speichert diese Profile **ohne zusätzliche API-Abfragen**, also
+ohne zusätzliches Flood-Wait-Risiko. Abschaltbar ist das mit
+`collect_profiles`.
+
+* Eine neue Version entsteht nur, wenn sich beschreibende Merkmale ändern:
+  Namen, Usernames, Flags, Sperren, Profilbild.
+* Online-Status, Mitgliederzahl, Bot-Nutzerzahl und Boost-Level sind
+  „letzter bekannter Wert“ mit Beobachtungszeit, keine Versionen.
+* Telegram schickt manchmal unvollständige *min*-Profile. Diese
+  überschreiben nie ein vollständiges Profil.
+* Grenzen: Nutzer, die nur per Text-Mention ohne Username vorkommen, liefert
+  Telegram nicht mit. `date_utc` von Kanälen ist laut Telegram das
+  Beitrittsdatum des sammelnden Accounts oder, ohne Mitgliedschaft, das
+  Erstellungsdatum. `participants_count` fehlt bei vielen Kanälen in diesen
+  Antworten; eine echte Abonnenten-Zeitreihe folgt mit Baustein 2.
+* **Account-Alter:** Ein Registrierungsdatum liefert Telegram nicht. Nutzer-IDs
+  steigen grob mit der Registrierungszeit (beobachtet, nicht dokumentiert).
+  Exporte enthalten deshalb `id_bucket` = ID ÷ 10⁸ (abgerundet) als grobe
+  Ordnung. FROG rechnet das bewusst nicht in Jahreszahlen um, weil es keine
+  validierte Kalibrierung gibt. Wer eine eigene hat, kann sie auf die
+  Rohdaten anwenden.
+
 **Legacy-Daten.** v1.0 hat nicht gespeichert, wann eine Nachricht abgerufen
 wurde, sondern nur das `last_access` des Kanals. Importierte Snapshots tragen
 deshalb `timing_quality = 'legacy_upper_bound'`: Der wahre Abrufzeitpunkt
@@ -222,6 +256,15 @@ bzw. im Datensatz-Ordner `README.md` und `manifest.json` mit Schlüsselmodus,
 Fingerprint und den Listen der ersetzten und nicht ersetzten Felder. Die
 Erklärtexte stammen aus einer einzigen Quelle (`frog/storage/privacy.py`).
 Oberfläche, README und Code können deshalb nicht auseinanderlaufen.
+
+**Profile im pseudonymisierten Export:** Die Nutzer-ID wird zum selben
+`u_…`-Pseudonym wie in allen anderen Tabellen. Profilvariablen lassen sich so
+weiter mit Nachrichten verknüpfen. Entfernt werden Username(s), Vor- und
+Nachname, Telefonnummer, Profilbild-ID und das Roh-JSON. Erhalten bleiben
+die Flags (Bot, Premium, Verified, Scam, Fake, gelöscht, eingeschränkt,
+Support), Sprache, Online-Status und `id_bucket`. Bots behalten Username und
+Namen, weil sie Dienste sind und keine Personen. Kanal- und Gruppenprofile
+bleiben unverändert.
 
 **Immer angewendet:** Die eigenen Telefonnummern der sammelnden Accounts
 landen nie in der Forschungsdatenbank, das Provenienz-Log enthält nur
@@ -321,10 +364,11 @@ cd F-R-O-G-Telegram-scraping-tool
 git checkout -b feature/baustein-1-storage
 git am /pfad/zu/0001-baustein-1-storage.patch      # Datenmodell, UTC, Provenienz …
 git am /pfad/zu/0002-export-pseudonymisation.patch # Rohdaten speichern, Export-Option
+git am /pfad/zu/0003-peer-profiles.patch            # Account-/Kanal-Variablen
 git rebase --exec "git commit --amend --reset-author --no-edit" main   # eigener Name als Autor:in
 ```
 
-Wer 0001 bereits übernommen hat, wendet nur noch 0002 an.
+Wer 0001 und 0002 bereits übernommen hat, wendet nur noch 0003 an.
 
 ### Variante B: Dateien kopieren
 
@@ -384,8 +428,8 @@ und 3.13 sowie den Flask-Smoke-Test. Erst mergen, wenn alles grün ist.
   Diskussionsgruppen. `replies_channel_id` ist bereits gespeichert.
 * Credentials im OS-Schlüsselbund statt TinyDB mit festem Schlüssel,
   2FA-Login, Projektschlüssel ebenfalls im Schlüsselbund.
-* Mehr Variablen zu Accounts (Bot, Premium, Verified, Scam/Fake, geschätztes
-  Registrierungsjahr), optional mit pseudonymisiert exportierbar.
+* Gezielte Profilabfrage (`GetFullUser`/`GetFullChannel`) für Bio, Abonnentenzahl
+  und verknüpfte Gruppe als Zeitreihe; optional mit Rate-Limit.
 * CLI und Docker für Monitoring-Läufe (zeitgesteuerte Re-Checks ohne GUI).
 * Paginierte Data View; Exporte nach Parquet/JSONL inkl. Snapshot- und
   Event-Tabellen; konfigurierbare Export-Zeitzone in der Oberfläche.

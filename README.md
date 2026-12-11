@@ -38,6 +38,7 @@
 6. Provenance log per scraper job (configuration, software versions, seeds, per-channel outcomes) and a generated methods paragraph
 7. Original Telegram identifiers are stored; pseudonymisation of user IDs is an export option (project key or one-time key) with a detailed explanation in the Data View
 8. Research dataset export: all tables as CSV with manifest and README
+9. Account and channel variables (bot, premium, verified, scam/fake, deleted, restricted, language, online status, member counts, …) from the profiles Telegram sends with every message batch, versioned over time and without extra API requests
 
 #### Ideas for future
 1. Add customization options for outputs (placeholders in .csv files, timezones for message timestamps)
