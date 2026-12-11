@@ -21,6 +21,7 @@ COUNTERS = (
     "deleted",
     "expired",
     "media_downloaded",
+    "comments_new",
 )
 
 

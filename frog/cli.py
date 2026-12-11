@@ -29,14 +29,21 @@ from typing import Any
 from frog.collection.collector import DEFAULT_MEDIA_CATEGORIES, CollectionConfig
 from frog.collection.monitor import MonitorCycleReport, run_monitor
 from frog.collection.pseudonymize import Pseudonymizer
-from frog.collection.timeutil import utc_now
-from frog.storage import channels as channel_store
 from frog.storage.database import Database
-from frog.storage.dataset_export import export_dataset
+from frog.storage.dataset_export import ExportOptionsError, export_dataset
 from frog.storage.legacy_tinydb import import_legacy_tinydb
 from frog.storage.messages import DEFAULT_RECHECK_HOURS
-from frog.storage.privacy import KEY_MODES, ExportPrivacy
+from frog.storage.privacy import KEY_MODES, ExportPrivacy, ExportPrivacyError
+from frog.storage.dmp import StoragePaths, data_management_report, write_report
+from frog.collection.resolve import resolve_refs
 from frog.storage.quality import channel_quality
+from frog.storage.retention import (
+    ACTIONS,
+    RetentionAction,
+    RetentionError,
+    resolve_user,
+    run_retention,
+)
 from frog.storage.runs import methods_summary
 
 
@@ -69,26 +76,13 @@ def _read_refs(values: Sequence[str]) -> list[str]:
 
 
 async def _resolve(db: Database, client: Any, refs: Sequence[str]) -> list[int]:
-    channel_ids: list[int] = []
-    for ref in refs:
-        try:
-            entity = await client.get_entity(
-                int(ref) if ref.lstrip("-").isdigit() else ref
-            )
-        except Exception as exc:
-            print(
-                f"warning: cannot resolve {ref!r}: {type(exc).__name__}: {exc}",
-                file=sys.stderr,
-            )
-            continue
-        channel_id = int(entity.id)
-        now = utc_now()
-        channel_store.ensure_channel(db, channel_id, now)
-        channel_store.add_ref(db, channel_id, ref, now)
-        if channel_store.get_mapping(db, ref) is None:
-            channel_store.save_mapping(db, ref, channel_id, now)
-        channel_ids.append(channel_id)
-    return list(dict.fromkeys(channel_ids))
+    def warn(ref: str, exc: BaseException) -> None:
+        print(
+            f"warning: cannot resolve {ref!r}: {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
+
+    return await resolve_refs(db, client, refs, on_error=warn)
 
 
 async def _monitor(args: argparse.Namespace) -> int:
@@ -108,6 +102,11 @@ async def _monitor(args: argparse.Namespace) -> int:
         media_categories=tuple(args.media_types),
         media_max_mb=args.media_max_mb,
         media_dir=str(args.media_dir) if args.media_dir else None,
+        collect_channel_stats=not args.no_channel_stats,
+        collect_comments=args.comments,
+        comments_max_posts=args.comments_max_posts,
+        comments_max_per_thread=args.comments_max_per_thread,
+        recheck_comments=not args.no_comment_rechecks,
     )
     refs = _read_refs(args.channels)
     if not refs:
@@ -165,6 +164,7 @@ def _export(args: argparse.Namespace) -> int:
             privacy,
             include_reconstructions=args.include_reconstructions,
             redact_deleted=args.redact_deleted,
+            parquet=args.parquet,
         )
     finally:
         db.close()
@@ -216,6 +216,71 @@ def _import_legacy(args: argparse.Namespace) -> int:
     return 0
 
 
+def _dmp(args: argparse.Namespace) -> int:
+    db = Database(args.db)
+    try:
+        paths = StoragePaths(
+            database=Path(args.db),
+            media_dir=args.media_dir,
+            pseudonymization_key=args.key,
+        )
+        if args.out:
+            args.out.mkdir(parents=True, exist_ok=True)
+            print(f"Written to {write_report(db, paths, args.out)}")
+        else:
+            print(data_management_report(db, paths))
+    finally:
+        db.close()
+    return 0
+
+
+def _retention(args: argparse.Namespace) -> int:
+    db = Database(args.db)
+    try:
+        user_id = None
+        if args.action == "erase_user":
+            if not args.user:
+                print("error: erase_user needs --user", file=sys.stderr)
+                return 2
+            user_id = resolve_user(db, args.user)
+            if user_id is None:
+                print(f"error: no stored user matches {args.user!r}", file=sys.stderr)
+                return 2
+        action = RetentionAction(
+            kind=args.action,
+            older_than_days=args.days,
+            user_id=user_id,
+            note=args.note,
+        )
+        apply = args.apply
+        if apply and args.confirm != "DELETE":
+            print("error: add --confirm DELETE to apply", file=sys.stderr)
+            return 2
+        result = run_retention(
+            db,
+            action,
+            apply=apply,
+            media_dir=args.media_dir,
+            pseudonymizer=(
+                Pseudonymizer.load_or_create(args.key) if args.key.exists() else None
+            ),
+        )
+    finally:
+        db.close()
+    print("Applied:" if apply else "Preview (nothing changed; add --apply):")
+    for label, count in result.counts.items():
+        print(f"  {label}: {count}")
+    if result.files_deleted:
+        print(f"  files deleted: {result.files_deleted} ({result.bytes_freed} bytes)")
+    return 0
+
+
+def _background_main() -> int:
+    from frog.background import main as background_main
+
+    return background_main()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m frog", description=__doc__.split("\n")[0]
@@ -251,6 +316,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     monitor.add_argument("--media-max-mb", type=float, default=20.0)
     monitor.add_argument(
+        "--no-channel-stats",
+        action="store_true",
+        help="do not store channel details (subscribers etc.) on every run",
+    )
+    monitor.add_argument(
+        "--comments",
+        action="store_true",
+        help="collect comments from linked discussion groups",
+    )
+    monitor.add_argument("--comments-max-posts", type=int, default=100)
+    monitor.add_argument(
+        "--comments-max-per-thread", type=int, default=0, help="0 = all comments"
+    )
+    monitor.add_argument("--no-comment-rechecks", action="store_true")
+    monitor.add_argument(
         "--key",
         type=Path,
         default=Path("pseudonymization.key"),
@@ -266,6 +346,9 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--key", type=Path, default=Path("pseudonymization.key"))
     export.add_argument("--include-reconstructions", action="store_true")
     export.add_argument("--redact-deleted", action="store_true")
+    export.add_argument(
+        "--parquet", action="store_true", help="also write typed Parquet files"
+    )
     export.set_defaults(handler=_export)
 
     quality = sub.add_parser("quality", help="data-quality indicators per channel")
@@ -278,6 +361,40 @@ def build_parser() -> argparse.ArgumentParser:
     methods.add_argument("--run", required=True)
     methods.set_defaults(handler=_methods)
 
+    dmp = sub.add_parser(
+        "dmp", help="data management report (DMP / GDPR documentation)"
+    )
+    dmp.add_argument("--db", type=Path, required=True)
+    dmp.add_argument("--out", type=Path, help="folder; default: print")
+    dmp.add_argument("--media-dir", type=Path)
+    dmp.add_argument("--key", type=Path, default=Path("pseudonymization.key"))
+    dmp.set_defaults(handler=_dmp)
+
+    retention = sub.add_parser(
+        "retention", help="preview or apply a retention / erasure action"
+    )
+    retention.add_argument("--db", type=Path, required=True)
+    retention.add_argument("--action", choices=ACTIONS, required=True)
+    retention.add_argument("--days", type=int, default=0, help="older than N days")
+    retention.add_argument("--user", help="user ID or @username (erase_user)")
+    retention.add_argument("--note", help="note for the log")
+    retention.add_argument("--media-dir", type=Path)
+    retention.add_argument(
+        "--key",
+        type=Path,
+        default=Path("pseudonymization.key"),
+        help="project key; erase_user logs a pseudonym instead of the ID",
+    )
+    retention.add_argument("--apply", action="store_true")
+    retention.add_argument("--confirm", help="must be DELETE together with --apply")
+    retention.set_defaults(handler=_retention)
+
+    background = sub.add_parser(
+        "background-run",
+        help="one background monitoring cycle (started by the Task Scheduler)",
+    )
+    background.set_defaults(handler=lambda a: _background_main())
+
     legacy = sub.add_parser("import-legacy", help="import FROG v1.0 data")
     legacy.add_argument("source", type=Path)
     legacy.add_argument("--db", type=Path, required=True)
@@ -287,5 +404,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    result: int = args.handler(args)
+    try:
+        result: int = args.handler(args)
+    except (ExportOptionsError, ExportPrivacyError, RetentionError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     return result

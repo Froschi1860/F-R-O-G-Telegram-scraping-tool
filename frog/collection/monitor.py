@@ -54,13 +54,18 @@ async def run_monitor_cycle(
     clock: Callable[[], datetime] = utc_now,
     sleep: Sleep = asyncio.sleep,
     should_stop: Callable[[], bool] = lambda: False,
+    mode: str = "monitor",
 ) -> MonitorCycleReport:
-    """Collect every channel once; one run in the provenance log."""
+    """Collect every channel once; one run in the provenance log.
+
+    ``mode`` is recorded in the run configuration ("monitor" for the CLI and
+    GUI monitoring, "background" for runs started by the Task Scheduler).
+    """
     started = clock()
     run_id = start_run(
         db,
         run_type="scrape",
-        config={**config.to_json_dict(), "mode": "monitor"},
+        config={**config.to_json_dict(), "mode": mode},
         seeds=list(seeds) if seeds is not None else [str(c) for c in channel_ids],
         accounts=[account_key] if account_key else [],
         started_at=started,

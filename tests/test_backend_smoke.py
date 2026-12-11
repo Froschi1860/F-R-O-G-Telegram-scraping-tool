@@ -284,8 +284,11 @@ GUI_1B_SCRIPT = textwrap.dedent("""
     result["cfg_default"] = client.get("/scraper/measurement-config").get_json()
     bad = client.put("/scraper/measurement-config", json={"recheck_hours": [-1]})
     result["cfg_bad"] = bad.status_code
+    result["cfg_bad_comments"] = client.put("/scraper/measurement-config", json={
+        "collect_comments": True, "comments_max_posts": 0}).status_code
     good = client.put("/scraper/measurement-config", json={
-        "recheck_hours": [2, 1], "media_download": True, "media_categories": ["photo"]})
+        "recheck_hours": [2, 1], "media_download": True, "media_categories": ["photo"],
+        "collect_comments": True, "comments_max_posts": 30, "comments_max_per_thread": 5})
     result["cfg_saved"] = good.get_json()
 
     started = client.post("/scraper/monitor", json={"refs": ["@demo"],
@@ -312,6 +315,26 @@ GUI_1B_SCRIPT = textwrap.dedent("""
     result["dataset_rows"] = sorted(dataset.get_json()["rows"])
     data_page = client.get("/data/").get_data(as_text=True)
     result["data_page"] = "digital zombies" in data_page
+    result["browse_page"] = all(t in data_page for t in ("browse.js", "channelMsgs.js", "export-parquet"))
+    found = client.get("/data/browse?q=first&channel_id=1001").get_json()
+    result["browse"] = [found["total"], found["rows"][0]["message_id"]]
+    result["browse_bad"] = client.get("/data/browse?sort=nope").status_code
+    result["detail"] = client.get("/data/message?channel_id=1001&message_id=1").get_json()["message"]["text"]
+    result["detail_missing"] = client.get("/data/message?channel_id=1001&message_id=999").status_code
+    result["overview"] = [c["channel_id"] for c in client.get("/data/channels-overview").get_json()["channels"]]
+    dm_page = client.get("/data-management/").get_data(as_text=True)
+    result["dm_page"] = "dataManagement.js" in dm_page and "Data management" in dm_page
+    result["dm_overview"] = client.get("/data-management/overview").get_json()["facts"]["messages"]
+    result["dm_report"] = "# Data management report" in client.get("/data-management/report").get_json()["markdown"]
+    saved = client.post("/data-management/report", json={})
+    result["dm_saved"] = saved.status_code
+    action = {"action": "strip_raw_json", "older_than_days": 0}
+    result["dm_preview"] = client.post("/data-management/retention", json=action).get_json()["applied"]
+    result["dm_unconfirmed"] = client.post("/data-management/retention", json={**action, "apply": True}).status_code
+    done = client.post("/data-management/retention", json={**action, "apply": True, "confirmation": "DELETE"}).get_json()
+    result["dm_applied"] = [done["applied"], done["log_id"] is not None]
+    result["dm_bad_user"] = client.post("/data-management/retention", json={"action": "erase_user", "user": "@nobody"}).status_code
+    result["dm_log"] = len(client.get("/data-management/overview").get_json()["log"])
     print(json.dumps(result))
     """)
 
@@ -333,6 +356,29 @@ def test_gui_monitoring_and_measurement_settings(tmp_path: Path) -> None:
     assert result["cfg_bad"] == 400
     assert result["cfg_saved"]["recheck_hours"] == [1.0, 2.0]
     assert result["cfg_saved"]["media_categories"] == ["photo"]
+    assert result["cfg_default"]["collect_comments"] is False
+    assert result["cfg_default"]["collect_channel_stats"] is True
+    assert result["cfg_bad_comments"] == 400
+    assert result["browse_page"] is True
+    assert result["browse"] == [1, 1]
+    assert result["browse_bad"] == 400
+    assert result["detail"] == "first"
+    assert result["detail_missing"] == 404
+    assert result["overview"] == [1001]
+    assert result["dm_page"] is True
+    assert result["dm_overview"] >= 1
+    assert result["dm_report"] is True
+    assert result["dm_saved"] == 201
+    assert result["dm_preview"] is False
+    assert result["dm_unconfirmed"] == 400
+    assert result["dm_applied"] == [True, True]
+    assert result["dm_bad_user"] == 400
+    assert result["dm_log"] == 1
+    assert (
+        result["cfg_saved"]["collect_comments"],
+        result["cfg_saved"]["comments_max_posts"],
+        result["cfg_saved"]["comments_max_per_thread"],
+    ) == (True, 30, 5)
     assert result["monitor_start"] == 201
     assert result["monitor_stopped"] == [False, True]
     assert len(result["runs"]) >= 3
@@ -345,32 +391,113 @@ def test_gui_monitoring_and_measurement_settings(tmp_path: Path) -> None:
     assert result["data_page"] is True
 
 
-CODE_SCRIPT = textwrap.dedent("""
-    import json, sys, types
+LOGIN_SCRIPT = textwrap.dedent("""
+    import json, os, sys, types
     sys.executable = sys.argv[1]
     webview = types.ModuleType("webview")
     webview.token = "test-token"
     webview.create_window = lambda *args, **kwargs: object()
     sys.modules["webview"] = webview
 
+    import keyring
+    from keyring.backend import KeyringBackend
+
+    class MemoryKeyring(KeyringBackend):
+        priority = 1
+        data = {}
+        def get_password(self, service, username):
+            return self.data.get((service, username))
+        def set_password(self, service, username, password):
+            self.data[(service, username)] = password
+        def delete_password(self, service, username):
+            self.data.pop((service, username), None)
+
+    store = MemoryKeyring()
+    keyring.set_keyring(store)
+
+    # A v1.0 account whose API hash is still in the credentials file.
+    # (Importing the backend starts the app; the startup migration then finds
+    # no account yet, so the migration is called once more below.)
+    from frog.backend.core import paths
+    for folder in (paths.app_data_dir, paths.db_dir, paths.auth_dir):
+        os.makedirs(folder, exist_ok=True)
+    from tinydb.table import Document
+    from frog.backend.core.db import db_cred
+    OLD = "+491700000001"
+    db_cred.insert(Document({"username": "old", "phone": OLD, "api_id": "1",
+                             "api_hash": "oldhash1234", "flood_wait": ""}, int(OLD)))
+
     from frog.backend.core import app
-    from frog.backend.core.globals import client_handler
+    from frog.backend.core.globals import client_handler, login_manager, scrape_handler
+    from frog.backend.core.interface_classes import ClientHandler as handler_module
+    from frog.backend.core.interface_classes.Credentials import query_credentials
+    from tests.test_login import FakeLoginClient
+
+    from frog.backend.core.interface_classes.Credentials import migrate_api_hashes_to_keyring
+    from frog.backend.core.scraper_util import auth_util
+
+    class OfflineClient:
+        async def connect(self): pass
+        async def is_user_authorized(self): return False
+        def is_connected(self): return False
+        async def disconnect(self): pass
+
+    # No network in tests: session checks of the credentials list stay local.
+    auth_util.create_client = lambda credentials: OfflineClient()
+    result = {}
+    result["moved"] = migrate_api_hashes_to_keyring()
+    result["migrated"] = [db_cred.get(doc_id=int(OLD))["api_hash"],
+                          query_credentials(OLD).as_dict()["api_hash"]]
 
     client = app.test_client()
     client.get("/")
-    client_handler.verification_code_neccesary().set()  # let the request return
-    ok = client.post("/authorize-client/", json={"verification_code": "04712",
-                                                 "phone": "+491701234567"})
-    stored = client_handler.verification_code()
-    bad = client.post("/authorize-client/", json={"verification_code": "12a45",
-                                                  "phone": "+491701234567"})
-    print(json.dumps({"stored": stored, "ok": ok.status_code, "bad": bad.status_code}))
+    NEW = "+491701234567"
+    created = client.post("/credentials/", json={"phone": NEW, "username": "flo",
+                                                 "api_id": "123", "api_hash": "abcdef0123456789"})
+    result["created"] = created.status_code
+    doc = db_cred.get(doc_id=int(NEW))
+    result["file_hash"] = [doc["api_hash"], doc["api_hash_store"]]
+    result["keyring_hash"] = store.data.get(("F-R-O-G Telegram API hash", NEW))
+
+    fake = FakeLoginClient(code="04712", password="secret", hint="dog")
+    login_manager._factory = lambda phone: fake
+    started = client.get("/authorize-client/?phone=" + NEW.replace("+", " "))
+    result["start"] = [started.status_code, started.get_json()["state"]]
+    result["unknown_phone"] = client.post("/authorize-client/code",
+                                          json={"phone": "+4900", "code": "1"}).status_code
+    wrong = client.post("/authorize-client/code", json={"phone": NEW, "code": "4712"}).get_json()
+    result["wrong"] = [wrong["state"], wrong["error"]]
+    pw = client.post("/authorize-client/code", json={"phone": NEW, "code": "04712"}).get_json()
+    result["password_step"] = [pw["state"], pw["password_hint"], fake.codes_tried[-1]]
+    done = client.post("/authorize-client/password", json={"phone": NEW, "password": "secret"}).get_json()
+    result["done"] = [done["state"], done["account_name"], client_handler.authorized(NEW)]
+    result["state"] = client.get("/authorize-client/state?phone=" + NEW).get_json()["state"]
+
+    listed = client.get("/credentials/")
+    result["listed_status"] = listed.status_code
+    entry = [c for c in listed.get_json().get("credentials", []) if c["phone"] == NEW]
+    result["listed"] = [entry[0]["api_hash"], entry[0]["api_hash_store"]] if entry else None
+    result["store_message"] = listed.get_json().get("secret_store", {}).get("secure_store")
+
+    # Deleting credentials ends the session and removes the file and secret.
+    session_file = os.path.join(paths.auth_dir, NEW + ".session")
+    open(session_file, "w").close()
+    handler_module.create_client = lambda credentials: OfflineClient()
+    deleted = client.delete("/credentials/", json={"phone": NEW})
+    result["deleted"] = [deleted.status_code, os.path.exists(session_file),
+                         ("F-R-O-G Telegram API hash", NEW) in store.data]
+    page = client.get("/authorize-client/verify-session?phone=" + NEW).get_data(as_text=True)
+    result["page"] = all(t in page for t in ("password-step", "code-resend", "verifySession.js"))
+    login_manager.shutdown()
+    print(json.dumps(result))
+    sys.stdout.flush()
+    os._exit(0)
     """)
 
 
-def test_login_code_keeps_leading_zero(tmp_path: Path) -> None:
+def test_login_flow_with_two_step_verification_and_keyring(tmp_path: Path) -> None:
     completed = subprocess.run(
-        [sys.executable, "-c", CODE_SCRIPT, str(tmp_path / "python")],
+        [sys.executable, "-c", LOGIN_SCRIPT, str(tmp_path / "python")],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
@@ -379,8 +506,22 @@ def test_login_code_keeps_leading_zero(tmp_path: Path) -> None:
     )
     assert completed.returncode == 0, completed.stderr
     result = json.loads(completed.stdout.strip().splitlines()[-1])
-    assert result["stored"] == "04712", "leading zero of the Telegram code must survive"
-    assert result["bad"] == 400
+    assert result["moved"] == 1
+    assert result["migrated"] == ["", "oldhash1234"], "v1.0 hash moved to the keyring"
+    assert result["created"] == 201
+    assert result["file_hash"] == ["", "keyring"]
+    assert result["keyring_hash"] == "abcdef0123456789"
+    assert result["start"] == [401, "code_needed"]
+    assert result["unknown_phone"] == 400
+    assert result["wrong"] == ["code_needed", "wrong_code"]
+    assert result["password_step"] == ["password_needed", "dog", "04712"]
+    assert result["done"] == ["authorized", "Flo P", True]
+    assert result["state"] == "authorized"
+    assert result["listed_status"] == 200
+    assert result["listed"] == ["••••••••6789", "keyring"]
+    assert result["store_message"] is True
+    assert result["deleted"] == [200, False, False]
+    assert result["page"] is True
 
 
 ABORT_SCRIPT = textwrap.dedent("""
@@ -538,3 +679,103 @@ def test_abort_stops_worker_and_missing_client_does_not_hang(tmp_path: Path) -> 
     assert result["live_counts"][:3] == [100, 200, 250]
     assert result["final"] == ["completed", 1, 250, 1, []]
     assert result["route"] == [False, 250, "completed"]
+
+
+BACKGROUND_SCRIPT = textwrap.dedent("""
+    import json, os, sys, types
+    sys.executable = sys.argv[1]
+    webview = types.ModuleType("webview")
+    webview.token = "test-token"
+    webview.create_window = lambda *args, **kwargs: object()
+    sys.modules["webview"] = webview
+
+    from frog import app_paths
+    from frog.backend.core import app
+    from frog.backend.core.scraper import util, views
+    from frog.backend.core.globals import client_handler, scrape_handler
+    from frog.run_lock import RunLock
+    from frog.scheduler.windows import TaskCommand, WindowsTaskScheduler
+    from tests.test_background import FakeWindows
+
+    windows = FakeWindows()
+    views.scheduler_factory = lambda: WindowsTaskScheduler(
+        runner=windows,
+        command=lambda: TaskCommand("F-R-O-G.exe", "--background-run", "C:/FROG"),
+        user=lambda: "PC/flo",
+    )
+    client = app.test_client()
+    client.get("/")
+    result = {}
+    page = client.get("/scraper/").get_data(as_text=True)
+    result["page"] = "backgroundMonitoring.js" in page and "Background monitoring" in page
+    result["initial"] = client.get("/scraper/background").get_json()["job"]
+    bad = [
+        client.post("/scraper/background", json={"refs": ["@a"], "interval_minutes": 5}).status_code,
+        client.post("/scraper/background", json={"refs": [], "interval_minutes": 60}).status_code,
+        client.post("/scraper/background", json={"refs": ["@a"], "interval_minutes": 60,
+                                                 "until": "2000-01-01"}).status_code,
+    ]
+    result["bad"] = bad
+    scrape_handler.set_cfg("collect_comments", True)
+    made = client.post("/scraper/background", json={"refs": ["@a", "@b", "@a"],
+                                                    "interval_minutes": 90, "wake_to_run": True})
+    body = made.get_json()
+    result["made"] = [made.status_code, body["job"]["refs"], body["task"]["state"]]
+    saved = json.load(open(app_paths.background_job_path, encoding="utf-8"))
+    result["saved_settings"] = saved["settings"]["collect_comments"]
+    result["xml"] = "PT90M" in windows.xml and "<WakeToRun>true" in windows.xml
+    result["run_now"] = client.post("/scraper/background/run-now", json={}).status_code
+
+    # A background run holds the lock: the window does not start a job.
+    other = RunLock(app_paths.run_lock_path)
+    other.acquire("background run")
+    status, message = util.start_scrape_job(scrape_handler, client_handler, ["@a"], "manual")
+    result["blocked"] = [status, "background run" in message["message"]]
+    other.release()
+
+    gone = client.delete("/scraper/background", json={})
+    result["deleted"] = [gone.status_code, gone.get_json()["job"], windows.exists,
+                         os.path.exists(app_paths.background_job_path)]
+    views.scheduler_factory = lambda: None
+    unsupported = client.post("/scraper/background", json={"refs": ["@a"], "interval_minutes": 60})
+    result["unsupported"] = [unsupported.status_code, unsupported.get_json()["supported"]]
+
+    # The program's entry point for the Task Scheduler (no window, no server).
+    os.remove(app_paths.background_job_path)
+    from frog.backend import start_build
+    sys.argv = ["F-R-O-G.exe", "--background-run"]
+    try:
+        start_build.main()
+        code = None
+    except SystemExit as exit:
+        code = exit.code
+    log = open(app_paths.background_log_path, encoding="utf-8").read()
+    result["entry"] = [code, "[stopped] no background job saved" in log]
+    print(json.dumps(result))
+    sys.stdout.flush()
+    os._exit(0)
+    """)
+
+
+def test_background_monitoring_routes_and_entry_point(tmp_path: Path) -> None:
+    completed = subprocess.run(
+        [sys.executable, "-c", BACKGROUND_SCRIPT, str(tmp_path / "python")],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    result = json.loads(completed.stdout.strip().splitlines()[-1])
+    assert result["page"] is True
+    assert result["initial"] is None
+    assert result["bad"] == [400, 400, 400]
+    assert result["made"] == [201, ["@a", "@b"], "Ready"]
+    assert result["saved_settings"] is True
+    assert result["xml"] is True
+    assert result["run_now"] == 200
+    assert result["blocked"] == [409, True]
+    assert result["deleted"] == [200, None, False, False]
+    assert result["unsupported"] == [201, False]
+    assert result["entry"] == [0, True]

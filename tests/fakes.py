@@ -39,7 +39,9 @@ def make_message(
     restriction: Sequence[tuple[str, str, str]] = (),
     ttl_period: int | None = None,
     replies_channel_id: int | None = None,
+    replies_max_id: int | None = None,
     post_author: str | None = None,
+    post: bool = True,
 ) -> types.Message:
     """Build a real ``telethon.tl.types.Message``."""
     return types.Message(
@@ -47,7 +49,7 @@ def make_message(
         peer_id=types.PeerChannel(channel_id),
         date=date or T0 + timedelta(minutes=message_id),
         message=text,
-        post=True,
+        post=post,
         from_id=types.PeerUser(from_user) if from_user is not None else None,
         fwd_from=fwd_from,
         reply_to=reply_to,
@@ -62,6 +64,7 @@ def make_message(
                 replies_pts=1,
                 comments=True,
                 channel_id=replies_channel_id,
+                max_id=replies_max_id,
             )
             if replies is not None
             else None
@@ -102,6 +105,14 @@ class FakeChannel:
     failing_downloads: set[int] = field(default_factory=set)
     # Users/channels Telegram delivers alongside the messages (response "users"/"chats").
     entities: list[Any] = field(default_factory=list)
+    # channels.getFullChannel: extra ChannelFull fields (participants_count, ...)
+    full: dict[str, Any] = field(default_factory=dict)
+    full_error: BaseException | None = None
+    # Linked discussion group and, per channel post, the ID of the thread start
+    # (the automatic copy of the post) in that group.
+    discussion: FakeChannel | None = None
+    thread_tops: dict[int, int] = field(default_factory=dict)
+    megagroup: bool = False
 
     def add(self, message: Any) -> None:
         self.messages[message.id] = message
@@ -112,9 +123,53 @@ class FakeChannel:
             title=self.title,
             photo=types.ChatPhotoEmpty(),
             date=T0,
-            broadcast=True,
+            broadcast=not self.megagroup,
+            megagroup=self.megagroup or None,
             username=self.username,
         )
+
+    def channel_full(self) -> types.ChannelFull:
+        values = {
+            "id": self.channel_id,
+            "about": "about " + self.title,
+            "read_inbox_max_id": 0,
+            "read_outbox_max_id": 0,
+            "unread_count": 0,
+            "chat_photo": types.PhotoEmpty(id=0),
+            "notify_settings": types.PeerNotifySettings(),
+            "bot_info": [],
+            "pts": 1,
+        }
+        if self.discussion is not None:
+            values["linked_chat_id"] = self.discussion.channel_id
+        values.update(self.full)
+        return types.ChannelFull(**values)
+
+
+def make_comment(
+    comment_id: int,
+    *,
+    group_id: int,
+    top_id: int,
+    reply_to_msg_id: int | None = None,
+    from_user: int | None = None,
+    text: str = "",
+    date: datetime | None = None,
+) -> types.Message:
+    """A comment in a discussion group (direct reply or nested reply)."""
+    nested = reply_to_msg_id is not None and reply_to_msg_id != top_id
+    return make_message(
+        comment_id,
+        channel_id=group_id,
+        text=text,
+        date=date,
+        from_user=from_user,
+        post=False,
+        reply_to=types.MessageReplyHeader(
+            reply_to_msg_id=reply_to_msg_id if nested else top_id,
+            reply_to_top_id=top_id if nested else None,
+        ),
+    )
 
 
 class FakeTelegramClient:
@@ -124,12 +179,25 @@ class FakeTelegramClient:
         self.channels = {channel.channel_id: channel for channel in channels}
         self.calls: list[dict[str, Any]] = []
         self.downloads: list[int] = []
+        self.full_requests: list[int] = []  # channels.getFullChannel calls
         self.phone = phone
         self.started = False
         self.disconnected = False
+        self.authorized = True
+        self.name_lookups: list[str] = []
 
     async def start(self) -> None:
         self.started = True
+
+    # Used by background runs (connect without interactive login).
+    async def connect(self) -> None:
+        self.started = True
+
+    async def is_user_authorized(self) -> bool:
+        return self.authorized
+
+    def is_connected(self) -> bool:
+        return self.started and not self.disconnected
 
     async def disconnect(self) -> None:
         self.disconnected = True
@@ -139,14 +207,22 @@ class FakeTelegramClient:
 
     def _channel(self, entity: Any) -> FakeChannel:
         if isinstance(entity, str):
+            self.name_lookups.append(entity)
             name = entity.lstrip("@").split("/")[-1].lower()
             matches = [c for c in self.channels.values() if (c.username or "") == name]
             if not matches:
                 raise ValueError(f'No user has "{entity}" as username')
             channel = matches[0]
+        elif isinstance(entity, FakeChannel):
+            channel = entity
         else:
             channel_id = entity if isinstance(entity, int) else entity.id
-            channel = self.channels[channel_id]
+            groups = {
+                c.discussion.channel_id: c.discussion
+                for c in self.channels.values()
+                if c.discussion is not None
+            }
+            channel = self.channels.get(channel_id) or groups[channel_id]
         if channel.missing:
             raise ChannelInvalidError(request=None)
         if channel.private:
@@ -157,6 +233,23 @@ class FakeTelegramClient:
 
     async def get_entity(self, entity: Any) -> types.Channel:
         return self._channel(entity).entity()
+
+    async def __call__(self, request: Any) -> Any:
+        """Raw API calls; only ``channels.getFullChannel`` is used by FROG."""
+        from telethon.tl.functions.channels import GetFullChannelRequest
+
+        if not isinstance(request, GetFullChannelRequest):
+            raise NotImplementedError(type(request).__name__)
+        channel = self._channel(request.channel)
+        self.full_requests.append(channel.channel_id)
+        if channel.full_error is not None:
+            raise channel.full_error
+        chats = [channel.entity()]
+        if channel.discussion is not None:
+            chats.append(channel.discussion.entity())
+        return types.messages.ChatFull(
+            full_chat=channel.channel_full(), chats=chats, users=[]
+        )
 
     async def download_media(self, message: Any, file: Any = None) -> bytes | None:
         channel_id = message.peer_id.channel_id
@@ -177,7 +270,10 @@ class FakeTelegramClient:
         min_id: int = 0,
         add_offset: int = 0,
         ids: Sequence[int] | None = None,
+        reply_to: int | None = None,
     ) -> list[Any]:
+        if reply_to is not None:
+            return self._replies(entity, reply_to, limit, offset_id, min_id)
         channel = self._channel(entity)
         self.calls.append(
             {
@@ -204,6 +300,38 @@ class FakeTelegramClient:
                 continue
             selected.append(message)
         return self._attach(channel, selected[: limit or None])
+
+    def _replies(
+        self, entity: Any, post_id: int, limit: int | None, offset_id: int, min_id: int
+    ) -> list[Any]:
+        """``messages.getReplies``: comments of a post, newest first."""
+        channel = self._channel(entity)
+        self.calls.append(
+            {"reply_to": post_id, "offset_id": offset_id, "min_id": min_id, "ids": None}
+        )
+        group = channel.discussion
+        if group is None or post_id not in channel.thread_tops:
+            from telethon.errors import MsgIdInvalidError
+
+            raise MsgIdInvalidError(request=None)
+        group = self._channel(group)
+        top = channel.thread_tops[post_id]
+        selected = []
+        for message in sorted(
+            group.messages.values(), key=lambda m: m.id, reverse=True
+        ):
+            header = message.reply_to
+            if (
+                header is None
+                or (header.reply_to_top_id or header.reply_to_msg_id) != top
+            ):
+                continue
+            if offset_id and message.id >= offset_id:
+                continue
+            if min_id and message.id <= min_id:
+                continue
+            selected.append(message)
+        return self._attach(group, selected[: limit or None])
 
     @staticmethod
     def _attach(channel: FakeChannel, messages: list[Any]) -> list[Any]:

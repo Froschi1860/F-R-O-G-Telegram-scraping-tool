@@ -58,6 +58,9 @@ def test_monitor_one_cycle(
             "2,12",
             "--key",
             str(tmp_path / "k.key"),
+            "--comments",
+            "--comments-max-posts",
+            "25",
         ]
     )
     out = capsys.readouterr()
@@ -75,6 +78,14 @@ def test_monitor_one_cycle(
         )
         config = json.loads(run[0])
         assert (config["mode"], config["recheck_hours"]) == ("monitor", [2.0, 12.0])
+        assert (config["collect_comments"], config["comments_max_posts"]) == (True, 25)
+        assert config["collect_channel_stats"] is True
+        assert (
+            db.connection()
+            .execute("SELECT COUNT(*) FROM channel_snapshots")
+            .fetchone()[0]
+            == 1
+        )
         assert json.loads(run[1])[0].startswith("a_")
         assert (
             db.connection()

@@ -1,9 +1,8 @@
-import { activateBtn, deactivateBtn, displayElement, hideElement, openModal } from "./util.js"
+import { activateBtn, deactivateBtn } from "./util.js"
 import { apiGet, apiPost } from "./api.js"
 import { allKnownChannelIds } from "./index.js"
 import { getExportPrivacy, privacyQuery, describePrivacy } from "./exportPrivacy.js"
 
-let msgs = []
 
 
 const handleExportAllBtnClick = async e => {
@@ -126,60 +125,7 @@ const handleExportBtnClick = async e => {
   activateBtn("export-json", handleExportBtnClick, "Export messages as JSON")
 }
 
-const handleMsgQuery = async (e) => {
-  let channelId = document.getElementById("inp-channel-id-msgs").value
-  let responseField = document.getElementById("msgs-channel-info")
-  let table = document.getElementById("channel-msgs-body")
-  table.innerHTML = ""
-  if (!channelId) {
-    return responseField.innerHTML = "Enter an ID to start"
-  }
-  if (isNaN(channelId) || Number(channelId) < 1) {
-    return responseField.innerHTML = "ID must be a positive integer."
-  }
-  deactivateBtn("btn-get-channel-msgs", "Retrieving messages...")
-  let res = await apiGet(`/data/msgs-by-id?channel_id=${channelId}`)
-  if (res.status === 400) {
-    responseField.innerHTML = "Error: Bad request."
-    activateBtn("btn-get-channel-msgs", handleMsgQuery, "Show messages")
-    return
-  }
-  if (res.status === 404) {
-    responseField.innerHTML = "Error: No messages found."
-    activateBtn("btn-get-channel-msgs", handleMsgQuery, "Show messages")
-    return
-  }
-  if (res.status === 200) {
-    msgs = res["msgs"]
-    if (!msgs || msgs.length === 0) {
-      activateBtn("btn-get-channel-msgs", handleMsgQuery, "Show messages")
-      return table.innerHTML = "<tr><td>No messages found.</td></tr>"
-    }
-    msgs.forEach(element => {
-      table.innerHTML += `
-      <tr>
-        <td class="table-id">${element["id"]}</td>
-        <td class="table-type">${element["type"]}</td>
-        <td class="table-msg">${element["message"] || "N/A"}</td>
-        <td class="table-details"><button id="${element["id"]}" class="showMsgDetails"></button></td>
-      </tr>`
-    })
-    msgs.forEach(msg => activateBtn(`${msg["id"]}`, handleDetailsBtn, "Details"))
-    activateBtn("btn-get-channel-msgs", handleMsgQuery, "Show messages")
-    return
-  }
-  responseField.innerHTML = "Error: An unexpected error occured."
-  activateBtn("btn-get-channel-msgs", handleMsgQuery, "Show messages")
-}
-
-const handleDetailsBtn = e => {
-  let msg = msgs.find(msg => msg.id == e.target.getAttribute("id"))
-  openModal(`Details for message ${msg.id}`, `<pre><code>${JSON.stringify(msg, null, 4)}</code></pre>`)
-}
-
-
 activateBtn("export-csv", handleExportBtnClick, "Export messages as CSV")
 activateBtn("export-json", handleExportBtnClick, "Export messages as JSON")
-activateBtn("btn-get-channel-msgs", handleMsgQuery, "Show messages")
 activateBtn("export-all-json", handleExportAllBtnClick, "As JSON")
 activateBtn("export-all-csv", handleExportAllBtnClick, "As CSV")

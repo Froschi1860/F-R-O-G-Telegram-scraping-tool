@@ -40,12 +40,18 @@
 8. Research dataset export: all tables as CSV with manifest and README
 9. Account and channel variables (bot, premium, verified, scam/fake, deleted, restricted, language, online status, member counts, …) from the profiles Telegram sends with every message batch, versioned over time and without extra API requests
 10. Ephemerality: monitoring mode (GUI and `python -m frog monitor` for servers), re-checks after hours, ID-gap completeness and collection-lag report, reconstruction of deleted messages from forwarded copies (opt-in export), self-destruct timers separated from deletions, channel accessibility history, media metadata always and optional media download
+11. Comments from linked discussion groups (opt-in): incremental per thread, commenters' profiles, re-checks for edits and deletions, linked to the channel post (see [docs/baustein-2.md](docs/baustein-2.md))
+12. Channel time series on every run: subscribers, online count, linked discussion group, reaction settings, slow mode, description
+13. Live progress banner (messages, comments, channels, errors, elapsed time) and an "Abort scraper" that stops the whole job
+14. Data View: paginated message browser with full-text search (phrases, prefixes, OR/NOT), filters (channel, dates, deleted, edited, media, forwarded, comments), sorting by engagement and a details view with engagement curve, versions and events
+15. Parquet export with typed columns and ready-made loaders for R (`load_frog.R`) and Python (`load_frog.py`) in every export
+16. Data management page: report for data management plans and GDPR documentation generated from the database, previewable and logged retention/erasure actions (erase content of deleted messages after N days, remove raw JSON, minimise user profiles, delete media files, erase one user for data subject requests), secure rewrite of the database file
+17. Login step by step with clear messages, support for two-step verification (cloud password) and code resend; API hashes kept in the system credential store (Windows Credential Manager, macOS Keychain); deleting credentials also ends the Telegram session
+18. Background monitoring while FROG is closed: Windows Task Scheduler starts a windowless collection cycle every N minutes (end date, wake from sleep, run-now test, run history and log in the GUI)
 
 #### Ideas for future
 1. Add customization options for outputs (placeholders in .csv files, timezones for message timestamps)
 2. "Lightweight" scraping to limit necessary storage => Not all message fields are saved
-3. Automatically scrape new messages continously into the future (e.g., once a day)
-4. Enable support for Two-Factor-Authentication
 
 
 ## Background

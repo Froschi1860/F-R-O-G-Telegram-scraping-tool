@@ -53,6 +53,12 @@ class IngestStats:
     media_downloaded: int = 0
     profiles_new: int = 0
     profiles_changed: int = 0
+    # Baustein 2: comments of linked discussion groups, channel snapshots.
+    comments_new: int = 0
+    comment_threads: int = 0
+    comments_rechecked: int = 0
+    comments_deleted: int = 0
+    channel_snapshot: int = 0
 
     def merge(self, other: IngestStats) -> None:
         for field in fields(self):

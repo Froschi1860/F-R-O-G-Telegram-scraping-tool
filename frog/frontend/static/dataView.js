@@ -207,7 +207,8 @@ const handleExportDatasetBtnClick = async e => {
   const res = await apiPost("/data/export-dataset", {
     ...privacy,
     include_reconstructions: includeReconstructions,
-    redact_deleted: redactDeleted
+    redact_deleted: redactDeleted,
+    parquet: document.getElementById("export-parquet")?.checked || false
   })
   activateBtn("export-dataset-btn", handleExportDatasetBtnClick, "Export research dataset")
   if (res.status === 201) {

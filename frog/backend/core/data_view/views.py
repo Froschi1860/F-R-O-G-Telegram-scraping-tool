@@ -23,7 +23,16 @@ from frog.backend.core.io_util.export import (
 from frog.backend.core.paths import output_dir
 from frog.backend.core.globals import scrape_handler
 from frog.backend.core.db import PSEUDONYMIZATION_KEY_PATH, sqlite_db
+from frog.storage import parquet_export
+from frog.storage.browse import (
+    BrowseQueryError,
+    BrowseRequest,
+    browse_messages,
+    channel_overview,
+    message_detail,
+)
 from frog.storage.dataset_export import ExportOptionsError, export_dataset
+from datetime import date
 from frog.storage.privacy import (
     DELETION_EXPLANATION,
     EXPLANATION,
@@ -57,7 +66,62 @@ def data_view_route_root(scrape_handler=scrape_handler):
         active_scrapers=scrape_handler.any_active_scraper(),
         privacy_sections=EXPLANATION,
         deletion_sections=DELETION_EXPLANATION,
+        parquet_available=parquet_export.available(),
     )
+
+
+def _date_arg(name: str):
+    value = request.args.get(name)
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise BrowseQueryError(f"{name} must be a date (YYYY-MM-DD)")
+
+
+@data_view_route.route("/browse")
+def data_view_route_browse():
+    """One page of messages: channel, full-text search, dates, state, sort."""
+    try:
+        channel_ids = [
+            int(value)
+            for value in request.args.getlist("channel_id")
+            if value.strip() != ""
+        ]
+        page = browse_messages(
+            sqlite_db,
+            BrowseRequest(
+                channel_ids=channel_ids,
+                search=(request.args.get("q") or "").strip() or None,
+                date_from=_date_arg("from"),
+                date_to=_date_arg("to"),
+                state=request.args.get("state", "all"),
+                sort=request.args.get("sort", "date_desc"),
+                page=request.args.get("page", 1, type=int),
+                page_size=request.args.get("page_size", 50, type=int),
+            ),
+        )
+    except (BrowseQueryError, ValueError) as e:
+        return make_response({"message": f"Invalid query: {e}"}, 400)
+    return jsonify(page.as_dict())
+
+
+@data_view_route.route("/message")
+def data_view_route_message():
+    channel_id = request.args.get("channel_id", type=int)
+    message_id = request.args.get("message_id", type=int)
+    if channel_id is None or message_id is None:
+        return make_response({"message": "channel_id and message_id needed."}, 400)
+    detail = message_detail(sqlite_db, channel_id, message_id)
+    if detail is None:
+        return make_response({"message": "Message not found."}, 404)
+    return jsonify(detail)
+
+
+@data_view_route.route("/channels-overview")
+def data_view_route_channels_overview():
+    return jsonify({"channels": channel_overview(sqlite_db)})
 
 
 @data_view_route.route("/all-channels-refs")
@@ -298,10 +362,12 @@ def data_view_route_export_dataset():
         return make_response({"message": str(e)}, 400)
     include_reconstructions = body.get("include_reconstructions", False)
     redact_deleted = body.get("redact_deleted", False)
-    if not isinstance(include_reconstructions, bool) or not isinstance(
-        redact_deleted, bool
+    parquet = body.get("parquet", False)
+    if not all(
+        isinstance(value, bool)
+        for value in (include_reconstructions, redact_deleted, parquet)
     ):
-        return make_response({"message": "Deletion options must be booleans."}, 400)
+        return make_response({"message": "Export options must be booleans."}, 400)
     try:
         report = export_dataset(
             sqlite_db,
@@ -309,6 +375,7 @@ def data_view_route_export_dataset():
             privacy,
             include_reconstructions=include_reconstructions,
             redact_deleted=redact_deleted,
+            parquet=parquet,
         )
     except ExportOptionsError as e:
         return make_response({"message": str(e)}, 400)

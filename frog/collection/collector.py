@@ -23,7 +23,8 @@ from datetime import date, datetime
 from typing import Any, Protocol
 
 from telethon import errors as tg_errors
-from telethon.errors import ChannelPrivateError, FloodWaitError
+from telethon.errors import ChannelPrivateError, FloodWaitError, RPCError
+from telethon.tl.functions.channels import GetFullChannelRequest
 
 from frog.collection.normalize import (
     RAW_FORMAT_TELETHON,
@@ -50,6 +51,7 @@ from frog.storage.messages import (
 )
 from frog.collection.media import MEDIA_CATEGORIES
 from frog.storage.media import find_downloaded, pending_media, set_media_status
+from frog.storage import comments as comment_store
 from frog.storage.profiles import record_profiles
 from frog.storage.runs import finish_channel, start_channel
 
@@ -85,6 +87,8 @@ class MessageClient(Protocol):
 
     async def download_media(self, message: Any, *args: Any, **kwargs: Any) -> Any: ...
 
+    async def __call__(self, request: Any) -> Any: ...
+
 
 @dataclass(frozen=True)
 class CollectionConfig:
@@ -102,12 +106,24 @@ class CollectionConfig:
     media_categories: tuple[str, ...] = DEFAULT_MEDIA_CATEGORIES
     media_max_mb: float = 20.0
     media_dir: str | None = None
+    # Baustein 2
+    collect_channel_stats: bool = True
+    collect_comments: bool = False
+    comments_max_posts: int = 100
+    comments_max_per_thread: int = 0
+    recheck_comments: bool = True
 
     def __post_init__(self) -> None:
         if not 1 <= self.batch_size <= TELEGRAM_IDS_PER_REQUEST:
             raise ValueError("batch_size must be between 1 and 100")
-        if self.max_messages < 0 or self.max_rechecks_per_channel < 0:
+        if (
+            self.max_messages < 0
+            or self.max_rechecks_per_channel < 0
+            or self.comments_max_per_thread < 0
+        ):
             raise ValueError("limits must not be negative")
+        if self.comments_max_posts < 1:
+            raise ValueError("comments_max_posts must be at least 1")
         if any(hour <= 0 for hour in self.recheck_hours):
             raise ValueError("recheck_hours must be positive")
         unknown = set(self.media_categories) - MEDIA_CATEGORIES
@@ -149,6 +165,11 @@ class CollectionConfig:
             ),
             media_max_mb=float(cfg.get("media_max_mb", 20.0)),
             media_dir=cfg.get("media_dir"),
+            collect_channel_stats=bool(cfg.get("collect_channel_stats", True)),
+            collect_comments=bool(cfg.get("collect_comments", False)),
+            comments_max_posts=int(cfg.get("comments_max_posts", 100)),
+            comments_max_per_thread=int(cfg.get("comments_max_per_thread", 0)),
+            recheck_comments=bool(cfg.get("recheck_comments", True)),
         )
 
 
@@ -171,6 +192,13 @@ class ChannelCollectionResult:
     skipped: int = 0
     # Set when the user aborted at any stage (fetch, re-checks, media downloads).
     aborted: bool = False
+    # Posts with comments seen in this run: post ID -> (discussion group,
+    # ID of the latest comment or None, reported number of comments).
+    comment_candidates: dict[int, tuple[int, int | None, int]] = field(
+        default_factory=dict
+    )
+    # Why an optional step was skipped, e.g. {"channel_snapshot": "flood_wait 30s"}.
+    skipped_steps: dict[str, str] = field(default_factory=dict)
 
 
 def _normalize_batch(
@@ -242,6 +270,10 @@ async def collect_channel(
         )
         if channel_profile is not None:
             _store_profiles(db, [channel_profile], run_id, clock(), result)
+        if config.collect_channel_stats:
+            await _snapshot_channel(
+                db, client, entity, channel_id, run_id, config, clock, result
+            )
         observed_ids = await _fetch_new(
             db,
             client,
@@ -267,6 +299,19 @@ async def collect_channel(
                 clock,
                 result,
                 should_abort,
+                on_progress,
+            )
+        if config.collect_comments and not result.aborted:
+            await _collect_comments(
+                db,
+                client,
+                entity,
+                channel_id,
+                run_id,
+                config,
+                should_abort,
+                clock,
+                result,
                 on_progress,
             )
     except ChannelPrivateError as exc:
@@ -345,6 +390,7 @@ def _finish(
         stop_reason=result.stop_reason,
         error_type=error_type,
         error_message=error_message,
+        skipped_steps=result.skipped_steps or None,
     )
 
 
@@ -402,6 +448,7 @@ async def _fetch_new(
             messages = messages[: max(config.max_messages - fetched, 0)]
         normalized, skipped = _normalize_batch(messages)
         result.skipped += skipped
+        _note_comment_threads(result, messages)
         if normalized:
             result.stats.merge(
                 record_observations(
@@ -486,6 +533,7 @@ async def _recheck(
                 found.append(message)
         normalized, skipped = _normalize_batch(found)
         result.skipped += skipped
+        _note_comment_threads(result, found)
         if normalized:
             result.stats.merge(
                 record_observations(
@@ -616,3 +664,343 @@ def _store_profiles(
 
 def _as_dict(message: Any) -> Any:
     return message.to_dict() if hasattr(message, "to_dict") else message
+
+
+# Baustein 2: channel snapshots and comments ----------------------------------
+
+
+async def _snapshot_channel(
+    db: Database,
+    client: MessageClient,
+    entity: Any,
+    channel_id: int,
+    run_id: str,
+    config: CollectionConfig,
+    clock: Callable[[], datetime],
+    result: ChannelCollectionResult,
+) -> None:
+    """One ``channels.getFullChannel`` per channel and run (subscribers etc.).
+
+    Optional: a flood wait or another API error skips the snapshot and is
+    noted in the run log, the collection of messages continues.
+    """
+    try:
+        full = await client(GetFullChannelRequest(entity))
+    except FloodWaitError as exc:
+        result.skipped_steps["channel_snapshot"] = f"flood_wait {exc.seconds}s"
+        return
+    except RPCError as exc:
+        result.skipped_steps["channel_snapshot"] = type(exc).__name__
+        return
+    full_chat = getattr(full, "full_chat", None)
+    if full_chat is None:
+        return
+    data = full_chat.to_dict() if hasattr(full_chat, "to_dict") else dict(full_chat)
+    observed = clock()
+    comment_store.record_channel_snapshot(
+        db, channel_id, data, observed_at=observed, run_id=run_id
+    )
+    result.stats.channel_snapshot += 1
+    if config.collect_profiles:
+        profiles = [
+            profile
+            for chat in getattr(full, "chats", None) or []
+            if (profile := profile_from_entity(chat)) is not None
+        ]
+        _store_profiles(db, profiles, run_id, observed, result)
+
+
+def _note_comment_threads(
+    result: ChannelCollectionResult, messages: Sequence[Any]
+) -> None:
+    """Remember posts that have a comment thread with at least one comment."""
+    for message in messages:
+        replies = getattr(message, "replies", None)
+        if message is None or replies is None or not getattr(replies, "comments", None):
+            continue
+        group = getattr(replies, "channel_id", None)
+        count = int(getattr(replies, "replies", 0) or 0)
+        if group is None or count <= 0:
+            continue
+        max_id = getattr(replies, "max_id", None)
+        result.comment_candidates[int(message.id)] = (
+            int(group),
+            None if max_id is None else int(max_id),
+            count,
+        )
+
+
+def _due_threads(
+    db: Database, channel_id: int, result: ChannelCollectionResult, limit: int
+) -> list[tuple[int, int, int | None, int]]:
+    """Threads with comments not stored yet, newest posts first."""
+    candidates = dict(result.comment_candidates)
+    # Threads interrupted in an earlier run continue even if their post was
+    # not fetched or re-checked in this run.
+    for post_id, (group, count) in comment_store.interrupted_threads(
+        db, channel_id
+    ).items():
+        candidates.setdefault(post_id, (group, None, count))
+    states = comment_store.thread_states(db, channel_id, candidates)
+    due: list[tuple[int, int, int | None, int]] = []
+    for post_id, (group, max_id, count) in sorted(candidates.items(), reverse=True):
+        state = states.get(post_id)
+        if state is None:
+            due.append((post_id, group, max_id, count))
+        elif state.status == "unavailable" and state.replies_reported == count:
+            continue
+        elif max_id is not None and max_id > state.max_seen_id:
+            due.append((post_id, group, max_id, count))
+        elif max_id is None and count != state.replies_reported:
+            due.append((post_id, group, max_id, count))
+        elif state.status == "partial":
+            due.append((post_id, group, max_id, count))
+    return due[:limit]
+
+
+async def _collect_comments(
+    db: Database,
+    client: MessageClient,
+    entity: Any,
+    channel_id: int,
+    run_id: str,
+    config: CollectionConfig,
+    should_abort: Callable[[], bool],
+    clock: Callable[[], datetime],
+    result: ChannelCollectionResult,
+    on_progress: Callable[[ChannelCollectionResult], None],
+) -> None:
+    """Fetch new comments of due threads, then re-check stored comments.
+
+    Comments are paged newest first down to the thread's watermark
+    (``max_seen_id``). As for channel posts, the watermark only advances when
+    the thread was read completely or stopped at the configured per-thread
+    limit, never after an abort or a flood wait.
+    """
+    fetched_by_group: dict[int, set[int]] = {}
+    known_groups: set[int] = set()
+    for post_id, group, _max_id, count in _due_threads(
+        db, channel_id, result, config.comments_max_posts
+    ):
+        if should_abort():
+            result.aborted = True
+            return
+        if group not in known_groups:
+            channel_store.ensure_channel(db, group, clock())
+            known_groups.add(group)
+        state = comment_store.thread_states(db, channel_id, [post_id]).get(post_id)
+        watermark = state.max_seen_id if state else 0
+        top_id = state.discussion_top_id if state else None
+        offset_id = 0
+        max_seen = watermark
+        fetched = 0
+        status = "complete"
+        try:
+            while True:
+                if should_abort():
+                    result.aborted = True
+                    status = "partial"
+                    break
+                batch = await client.get_messages(
+                    entity,
+                    limit=TELEGRAM_IDS_PER_REQUEST,
+                    reply_to=post_id,
+                    offset_id=offset_id,
+                    min_id=watermark,
+                )
+                messages = [m for m in list(batch or []) if m is not None]
+                if not messages:
+                    break
+                observed_at = clock()
+                if config.comments_max_per_thread:
+                    messages = messages[: config.comments_max_per_thread - fetched]
+                normalized, skipped = _normalize_batch(messages)
+                result.skipped += skipped
+                if normalized:
+                    stats = record_observations(
+                        db, group, normalized, run_id=run_id, observed_at=observed_at
+                    )
+                    result.stats.comments_new += stats.new
+                if config.collect_profiles:
+                    _store_profiles(
+                        db,
+                        profiles_from_messages(messages),
+                        run_id,
+                        observed_at,
+                        result,
+                    )
+                await _download_media(
+                    db, client, group, messages, config, clock, result, should_abort
+                )
+                chat = getattr(messages[0], "chat", None)
+                if chat is not None and getattr(chat, "id", None) == group:
+                    channel_store.update_profile(
+                        db,
+                        group,
+                        username=getattr(chat, "username", None),
+                        title=getattr(chat, "title", None),
+                    )
+                for item in normalized:
+                    if top_id is None:
+                        top_id = item.reply_to_top_id or item.reply_to_msg_id
+                for message in messages:
+                    max_seen = max(max_seen, int(message.id))
+                    fetched_by_group.setdefault(group, set()).add(int(message.id))
+                fetched += len(messages)
+                offset_id = min(int(message.id) for message in messages)
+                on_progress(result)
+                if result.aborted:
+                    status = "partial"
+                    break
+                if config.comments_max_per_thread and (
+                    fetched >= config.comments_max_per_thread
+                ):
+                    status = "limited"
+                    break
+        except FloodWaitError as exc:
+            # Keep what was stored; the thread continues in the next run.
+            _store_thread(
+                db,
+                channel_id,
+                post_id,
+                group,
+                top_id,
+                watermark,
+                count,
+                "partial",
+                clock(),
+                run_id,
+            )
+            result.skipped_steps["comments"] = f"flood_wait {exc.seconds}s"
+            return
+        except RPCError as exc:
+            _store_thread(
+                db,
+                channel_id,
+                post_id,
+                group,
+                top_id,
+                watermark,
+                count,
+                "unavailable",
+                clock(),
+                run_id,
+            )
+            result.skipped_steps.setdefault("comments", type(exc).__name__)
+            continue
+        new_watermark = max_seen if status in ("complete", "limited") else watermark
+        _store_thread(
+            db,
+            channel_id,
+            post_id,
+            group,
+            top_id,
+            new_watermark,
+            count,
+            status,
+            clock(),
+            run_id,
+        )
+        result.stats.comment_threads += 1
+        if result.aborted:
+            return
+    if config.recheck_comments and not result.aborted:
+        await _recheck_comments(
+            db,
+            client,
+            channel_id,
+            run_id,
+            config,
+            fetched_by_group,
+            should_abort,
+            clock,
+            result,
+            on_progress,
+        )
+
+
+def _store_thread(
+    db: Database,
+    channel_id: int,
+    post_id: int,
+    group: int,
+    top_id: int | None,
+    watermark: int,
+    count: int,
+    status: str,
+    at: datetime,
+    run_id: str,
+) -> None:
+    comment_store.record_thread(
+        db,
+        channel_id,
+        post_id,
+        discussion_channel_id=group,
+        discussion_top_id=top_id,
+        max_seen_id=watermark,
+        replies_reported=count,
+        status=status,
+        fetched_at=at,
+        run_id=run_id,
+    )
+
+
+async def _recheck_comments(
+    db: Database,
+    client: MessageClient,
+    channel_id: int,
+    run_id: str,
+    config: CollectionConfig,
+    fetched_by_group: dict[int, set[int]],
+    should_abort: Callable[[], bool],
+    clock: Callable[[], datetime],
+    result: ChannelCollectionResult,
+    on_progress: Callable[[ChannelCollectionResult], None],
+) -> None:
+    """Re-check stored comments on the engagement schedule (edits, deletions)."""
+    for group in comment_store.discussion_groups(db, channel_id):
+        if should_abort():
+            result.aborted = True
+            return
+        try:
+            group_entity = await client.get_entity(group)
+        except FloodWaitError as exc:
+            result.skipped_steps["comment_rechecks"] = f"flood_wait {exc.seconds}s"
+            return
+        except (RPCError, ValueError) as exc:
+            result.skipped_steps["comment_rechecks"] = type(exc).__name__
+            continue
+        sub = ChannelCollectionResult(
+            channel_id=group,
+            status="running",
+            stop_reason=None,
+            watermark_before=0,
+            watermark_after=0,
+        )
+        try:
+            await _recheck(
+                db,
+                client,
+                group_entity,
+                group,
+                run_id,
+                config,
+                fetched_by_group.get(group, set()),
+                clock,
+                sub,
+                should_abort,
+                lambda _sub: on_progress(result),
+            )
+        except FloodWaitError as exc:
+            result.skipped_steps["comment_rechecks"] = f"flood_wait {exc.seconds}s"
+            return
+        finally:
+            result.stats.comments_rechecked += sub.stats.rechecked
+            result.stats.comments_deleted += sub.stats.deleted + sub.stats.expired
+            result.stats.profiles_new += sub.stats.profiles_new
+            result.stats.profiles_changed += sub.stats.profiles_changed
+            result.stats.media_downloaded += sub.stats.media_downloaded
+            result.skipped += sub.skipped
+        if sub.aborted:
+            result.aborted = True
+            return

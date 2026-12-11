@@ -195,6 +195,7 @@ def finish_channel(
     stop_reason: str | None = None,
     error_type: str | None = None,
     error_message: str | None = None,
+    skipped_steps: dict[str, str] | None = None,
 ) -> None:
     if status not in CHANNEL_STATUSES or status == "running":
         raise ValueError(f"invalid final channel status {status!r}")
@@ -205,6 +206,8 @@ def finish_channel(
             "rechecked_messages = ?, edited_messages = ?, deleted_messages = ?, "
             "reappeared_messages = ?, moderation_changes = ?, profiles_new = ?, "
             "profiles_changed = ?, expired_messages = ?, media_downloaded = ?, "
+            "comments_new = ?, comment_threads = ?, comments_rechecked = ?, "
+            "comments_deleted = ?, channel_snapshot = ?, skipped_steps_json = ?, "
             "error_type = ?, error_message = ? WHERE id = ?",
             (
                 status,
@@ -222,6 +225,12 @@ def finish_channel(
                 stats.profiles_changed,
                 stats.expired,
                 stats.media_downloaded,
+                stats.comments_new,
+                stats.comment_threads,
+                stats.comments_rechecked,
+                stats.comments_deleted,
+                stats.channel_snapshot,
+                json.dumps(skipped_steps, sort_keys=True) if skipped_steps else None,
                 error_type,
                 error_message,
                 row_id,
@@ -287,7 +296,12 @@ def run_summary(db: Database, run_id: str) -> RunSummary:
         "COALESCE(SUM(profiles_new), 0) AS profiles_new, "
         "COALESCE(SUM(profiles_changed), 0) AS profiles_changed, "
         "COALESCE(SUM(expired_messages), 0) AS expired_messages, "
-        "COALESCE(SUM(media_downloaded), 0) AS media_downloaded "
+        "COALESCE(SUM(media_downloaded), 0) AS media_downloaded, "
+        "COALESCE(SUM(comments_new), 0) AS comments_new, "
+        "COALESCE(SUM(comment_threads), 0) AS comment_threads, "
+        "COALESCE(SUM(comments_rechecked), 0) AS comments_rechecked, "
+        "COALESCE(SUM(comments_deleted), 0) AS comments_deleted, "
+        "COALESCE(SUM(channel_snapshot), 0) AS channel_snapshots "
         "FROM scrape_run_channels WHERE run_id = ?",
         (run_id,),
     ).fetchone()
@@ -299,6 +313,51 @@ def run_summary(db: Database, run_id: str) -> RunSummary:
         channel_status_counts=status_counts,
         totals=totals,
     )
+
+
+def _baustein2_methods(config: dict[str, Any], totals: dict[str, int]) -> list[str]:
+    """Methods sentences for channel snapshots and comments (only if used)."""
+    lines: list[str] = []
+    if config.get("collect_channel_stats"):
+        lines += [
+            (
+                "Channel-level metadata (subscriber count, linked discussion group, "
+                "reaction settings, slow mode, description) were requested once per "
+                "channel and run (`channels.getFullChannel`), yielding "
+                f"{totals['channel_snapshots']} time-stamped snapshot(s)."
+            ),
+            "",
+        ]
+    if config.get("collect_comments"):
+        limit = int(config.get("comments_max_per_thread") or 0)
+        lines += [
+            (
+                "Comments were collected from the discussion groups linked to the "
+                "channels (`messages.getReplies`) for posts whose reported comment "
+                "count was greater than zero and whose latest comment had not yet "
+                "been stored, at most "
+                f"{config.get('comments_max_posts')} thread(s) per channel and run"
+                + (
+                    f" and the newest {limit} comments per thread"
+                    if limit
+                    else " with all comments per thread"
+                )
+                + ". New comments are therefore found when a post is fetched or "
+                "re-checked, i.e. on the same schedule as engagement snapshots. "
+                f"In total, {totals['comments_new']} new comments in "
+                f"{totals['comment_threads']} thread(s) were stored"
+                + (
+                    f"; {totals['comments_rechecked']} stored comments were "
+                    f"re-checked by ID and {totals['comments_deleted']} deletions "
+                    "or expiries of comments were detected"
+                    if config.get("recheck_comments")
+                    else ""
+                )
+                + ". Commenters' profiles were stored as for message senders."
+            ),
+            "",
+        ]
+    return lines
 
 
 def methods_summary(db: Database, run_id: str) -> str:
@@ -361,6 +420,7 @@ def methods_summary(db: Database, run_id: str) -> str:
             "the manifest of the respective export."
         ),
         "",
+        *_baustein2_methods(config, summary.totals),
         quality_markdown(
             channel_quality(
                 db,

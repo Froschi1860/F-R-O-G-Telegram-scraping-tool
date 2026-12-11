@@ -607,3 +607,203 @@ button {}
     visibility: hidden !important;
   }
 }
+
+/* Data View: message browser ------------------------------------------ */
+
+.browse-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: flex-end;
+}
+
+.browse-filters > div {
+  display: flex;
+  flex-direction: column;
+}
+
+.browse-search {
+  flex: 1 1 18rem;
+}
+
+.browse-help {
+  margin: 0.5rem 0;
+  font-size: 0.9rem;
+}
+
+.browse-channel-info {
+  font-size: 0.9rem;
+  color: #44523a;
+}
+
+.browse-pager {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  margin: 0.5rem 0;
+}
+
+.browse-table-wrap {
+  max-height: 70vh;
+  overflow: auto;
+}
+
+.browse-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.browse-table th {
+  position: sticky;
+  top: 0;
+  background: #f6ffe9;
+  text-align: left;
+}
+
+.browse-table td,
+.browse-table th {
+  padding: 0.3rem 0.4rem;
+  border-bottom: 1px solid #e3e8dc;
+  vertical-align: top;
+}
+
+.browse-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.browse-text {
+  max-width: 40rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.browse-table mark {
+  background: #fff1a8;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0 0.35rem;
+  border-radius: 0.6rem;
+  background: #e8efe0;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.badge-deleted {
+  background: #fde2e2;
+  color: #8a1c1c;
+}
+
+.detail-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: #f8f9f6;
+  padding: 0.5rem;
+  border-radius: 4px;
+  max-height: 30vh;
+  overflow: auto;
+}
+
+.detail-table {
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  margin-bottom: 0.5rem;
+}
+
+.detail-table td,
+.detail-table th {
+  border: 1px solid #e3e8dc;
+  padding: 0.2rem 0.4rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.engagement-chart {
+  width: 100%;
+  max-width: 420px;
+  height: auto;
+}
+
+/* Data management -------------------------------------------------------- */
+
+.dm-facts dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.2rem 1rem;
+  margin: 0;
+}
+
+.dm-facts dt {
+  font-weight: bold;
+}
+
+.dm-facts dd {
+  margin: 0;
+}
+
+.dm-report {
+  white-space: pre-wrap;
+  max-height: 60vh;
+  overflow: auto;
+  background: #f8f9f6;
+  padding: 0.75rem;
+  border-radius: 4px;
+  font-size: 0.85rem;
+}
+
+.dm-action {
+  margin-bottom: 1rem;
+}
+
+.dm-action label {
+  display: block;
+  margin: 0.25rem 0;
+}
+
+.dm-apply {
+  margin-top: 0.5rem;
+  padding: 0.5rem;
+  background: #fde2e2;
+  border-radius: 4px;
+}
+
+/* Login ------------------------------------------------------------------ */
+
+.login-card label {
+  display: block;
+  margin-top: 0.5rem;
+}
+
+.login-card input[type="text"],
+.login-card input[type="password"] {
+  font-size: 1.2rem;
+  letter-spacing: 0.1rem;
+  padding: 0.3rem;
+}
+
+.login-actions {
+  display: flex;
+  gap: 0.75rem;
+  margin: 0.5rem 0;
+  align-items: center;
+}
+
+.login-note {
+  font-size: 0.85rem;
+  color: #44523a;
+}
+
+.login-error {
+  color: #8a1c1c;
+}
+
+.login-show {
+  font-size: 0.85rem;
+}

@@ -2,6 +2,8 @@ import { hideElement, displayElement, activateBtn, deactivateBtn } from "./util.
 import { apiDelete, apiGet, apiPost, apiPut, getMetaData } from "./api.js"
 
 let scrapeMultiRefs = []
+// Read by backgroundMonitoring.js ("use the channels from the list above").
+window.frogScrapeRefs = () => [...scrapeMultiRefs]
 
 const updateRefList = () => {
   const refList = document.getElementById("scrape-multi-refs")

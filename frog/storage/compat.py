@@ -167,6 +167,14 @@ def include_type_in_msg_headers(msg: dict[str, Any]) -> dict[str, Any]:
 
 def _legacy_message(row: Any, privacy: ExportPrivacy) -> dict[str, Any]:
     raw: dict[str, Any] = privacy.raw(json.loads(row["raw_json"]))
+    if raw.get("_frog_erased"):
+        # Raw JSON removed by a retention action: structured fields only.
+        raw = {
+            "_": "Message",
+            "id": int(row["message_id"]),
+            "message": row["text"],
+            "frog_raw_json_erased": True,
+        }
     if row["raw_format"] == RAW_FORMAT_TELETHON:
         raw = include_type_in_msg_headers(raw)
     raw["date"] = to_timezone_iso(row["date_utc"], EXPORT_TIMEZONE)
@@ -182,7 +190,8 @@ def _message_rows(db: Database, channel_id: int) -> list[Any]:
         db.connection()
         .execute(
             "SELECT m.message_id, m.date_utc, m.first_seen_at, m.last_seen_at, "
-            "m.deleted_detected_at, m.current_version, v.raw_json, v.raw_format "
+            "m.deleted_detected_at, m.current_version, m.text, v.raw_json, "
+            "v.raw_format "
             "FROM messages AS m JOIN message_versions AS v "
             "ON v.channel_id = m.channel_id AND v.message_id = m.message_id "
             "AND v.version = m.current_version "

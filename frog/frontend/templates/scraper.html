@@ -21,6 +21,30 @@
           <label for="cfg-collect-profiles">Store profiles of users, groups and channels (no extra requests)</label>
           <input type="checkbox" id="cfg-collect-profiles" checked>
         </div>
+        <div class="clearfix">
+          <label for="cfg-channel-stats">Store channel details on every run: subscribers, linked discussion group, reactions, slow mode, description (1 request per channel)</label>
+          <input type="checkbox" id="cfg-channel-stats" checked>
+        </div>
+        <fieldset>
+          <legend>Comments</legend>
+          <div>
+            <input type="checkbox" id="cfg-collect-comments">
+            <label for="cfg-collect-comments">Collect comments from linked discussion groups, incl. commenters' profiles</label>
+          </div>
+          <div>
+            <label for="cfg-comments-max-posts">Comment threads per channel and run (newest posts first)</label>
+            <input type="number" id="cfg-comments-max-posts" min="1" step="1" value="100">
+          </div>
+          <div>
+            <label for="cfg-comments-max-per-thread">Comments per thread (0 = all; otherwise the newest)</label>
+            <input type="number" id="cfg-comments-max-per-thread" min="0" step="1" value="0">
+          </div>
+          <div>
+            <input type="checkbox" id="cfg-recheck-comments" checked>
+            <label for="cfg-recheck-comments">Re-check stored comments on the re-check schedule (edits, deletions)</label>
+          </div>
+          <p>New comments are found whenever a post is fetched or re-checked, so the re-check hours above also decide how quickly late comments are collected. Comments need additional requests: with many threads, Telegram may make the account wait (flood wait). Interrupted threads continue in the next run.</p>
+        </fieldset>
         <fieldset>
           <legend>Media</legend>
           <div>
@@ -81,8 +105,8 @@
           Repeats the job for the channels in the list above every N minutes while
           FROG is open. Messages are captured soon after publication and re-checked
           after the configured hours, so later deletions and edits are detected.
-          For monitoring over days or weeks without the window open, use
-          <code>python -m frog monitor</code> on a server.
+          To keep monitoring for days or weeks after closing FROG, use
+          <em>Background monitoring</em> below.
         </p>
         <div>
           <label for="monitor-interval">Interval (minutes)</label>
@@ -92,6 +116,7 @@
         <button id="btn-stop-monitor">Stop monitoring</button>
         <p id="monitor-status" class="response-field"></p>
       </section>
+      {% include 'background-monitoring.html' %}
     </section>
     <!-- <section class="flex-column content-container">
       <h3>Scrape one channel</h3>

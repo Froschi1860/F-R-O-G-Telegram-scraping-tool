@@ -7,6 +7,7 @@ from tinydb import TinyDB
 from tinydb_encrypted_jsonstorage import EncryptedJSONStorage
 
 from frog.backend.core.paths import db_dir
+from frog.auth.accounts import CREDENTIALS_FILE_KEY
 from frog.collection.pseudonymize import Pseudonymizer
 from frog.storage.database import Database
 from frog.storage.legacy_tinydb import import_legacy_tinydb
@@ -26,7 +27,7 @@ error_db_lock = threading.Lock()
 cred_db = TinyDB(
     path=(os.path.join(db_dir, "f-r-o-g_cred.db")),
     storage=EncryptedJSONStorage,
-    encryption_key="sDFDf18f1ef16s1df1gh1zj819156r1844daf151SF41dfsFD",
+    encryption_key=CREDENTIALS_FILE_KEY,
 )
 cred_db_lock = threading.Lock()
 

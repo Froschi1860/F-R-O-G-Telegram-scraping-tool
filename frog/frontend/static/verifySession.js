@@ -1,41 +1,89 @@
 import { apiGet, apiPost } from "./api.js"
-import { activateBtn, deactivateBtn } from "./util.js"
 
-const handleSubmitVerCodeBtnClick = async e => {
-  // Keep the code as text: Telegram codes may start with 0
-  let verCode = document.getElementById("verification-code").value.replace(/\s/g, "")
-  let phone = document.getElementById("phone").value.replace(" ", "+")
-  console.log(phone);
-  let responseField = document.getElementById("response")
-  responseField.innerHTML = ""
-  if (!/^[0-9]+$/.test(verCode)) return responseField.innerHTML = "The code must consist of digits only."
-  deactivateBtn("send-verification-code-btn", "Checking code...")
-  let res = await apiPost("/authorize-client", { "verification_code": verCode, "phone": phone })
-  activateBtn("send-verification-code-btn", e => window.location = "/home", "Back to start")
-  if (res.status === 400) {
-    return responseField.innerHTML = "Error: Bad request."
-  }
-  if (res.status === 500) {
-    return responseField.innerHTML = "Error: "
-      + (res["invalid_phone"] ? "Phone number is invalid. Delete the credentials and use a valid phone number." : "")
-      + (res["invalid_api_id"] ? "API ID or API hash is invalid. Double-check your credentials." : "")
-      + ((!res["invalid_phone"] && !res["invalid_api_id"]) ? "Internal server error." : "")
-  }
-  if (res.status === 401) {
-    responseField.innerHTML = `Wrong code entered. <button id="retry-auth"></button>`
-    return activateBtn("retry-auth", async e => {
-      await apiGet(`/authorize-client?phone=${res["phone"]}`)
-      deactivateBtn("retry-auth", "Resending code...")
-      document.getElementById("verification-code").value = ""
-      responseField.innerHTML = ""
-      deactivateBtn("send-verification-code-btn")
-      activateBtn("send-verification-code-btn", handleSubmitVerCodeBtnClick, "Check code")
-    }, "Resend code")
-  }
-  if (res.status === 200) {
-    return responseField.innerHTML = "Credentials successully authorized."
-  }
-  responseField.innerHTML = "An unknown error occured."
+// Login steps: code (with resend) -> optional two-step password -> done.
+// Every answer carries the state; the page simply shows the matching step.
+
+const $ = id => document.getElementById(id)
+const phone = $("login-phone").textContent.trim()
+let busy = false
+
+const show = state => {
+  $("code-step").hidden = state !== "code_needed"
+  $("password-step").hidden = state !== "password_needed"
+  $("restart-step").hidden = !["idle", "failed", "cancelled"].includes(state)
+  $("login-cancel").hidden = !["code_needed", "password_needed"].includes(state)
 }
 
-activateBtn("send-verification-code-btn", handleSubmitVerCodeBtnClick, "Check code")
+const render = res => {
+  const state = res.state || "failed"
+  show(state)
+  const info = $("login-info"), msg = $("login-message")
+  msg.classList.toggle("login-error", Boolean(res.error))
+  msg.textContent = res.message || ""
+  if (state === "code_needed") {
+    info.textContent = `Telegram sent the code ${res.code_via || ""}.`
+      + (res.next_via ? ` If it does not arrive, "Send a new code" sends it ${res.next_via}.` : "")
+    $("login-code").focus()
+  } else if (state === "password_needed") {
+    info.textContent = "Code accepted."
+    $("password-hint").textContent = res.password_hint ? `(hint: ${res.password_hint})` : ""
+    $("login-password").focus()
+  } else if (state === "authorized") {
+    info.textContent = ""
+    msg.textContent = `Logged in${res.account_name ? " as " + res.account_name : ""}. The account can now be used for scraping.`
+  } else if (state === "idle" || state === "cancelled") {
+    info.textContent = "No login in progress."
+  } else {
+    info.textContent = "The login did not succeed."
+  }
+}
+
+const step = async (button, request) => {
+  if (busy) return
+  busy = true
+  const label = button.textContent
+  button.disabled = true
+  button.textContent = "Please wait…"
+  try {
+    render(await request())
+  } finally {
+    busy = false
+    button.disabled = false
+    button.textContent = label
+  }
+}
+
+$("code-step").addEventListener("submit", e => {
+  e.preventDefault()
+  const code = $("login-code").value.replace(/\s/g, "")
+  if (!/^[0-9]+$/.test(code)) return render({ state: "code_needed", error: "wrong_code", message: "The code consists of digits only." })
+  step($("code-submit"), () => apiPost("/authorize-client/code", { phone, code }))
+})
+
+$("code-resend").addEventListener("click", () => {
+  $("login-code").value = ""
+  step($("code-resend"), () => apiPost("/authorize-client/resend", { phone }))
+})
+
+$("password-step").addEventListener("submit", e => {
+  e.preventDefault()
+  const password = $("login-password").value
+  step($("password-submit"), async () => {
+    const res = await apiPost("/authorize-client/password", { phone, password })
+    $("login-password").value = ""
+    return res
+  })
+})
+
+$("password-show").addEventListener("change", e => {
+  $("login-password").type = e.target.checked ? "text" : "password"
+})
+
+$("login-restart").addEventListener("click", () =>
+  step($("login-restart"), () => apiGet(`/authorize-client?phone=${encodeURIComponent(phone)}`)))
+
+$("login-cancel").addEventListener("click", async () => {
+  render(await apiPost("/authorize-client/cancel", { phone }))
+})
+
+render(await apiGet(`/authorize-client/state?phone=${encodeURIComponent(phone)}`))

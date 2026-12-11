@@ -1,6 +1,20 @@
 import datetime
 from . import scraper_route
 
+from dataclasses import asdict
+
+from frog.background import (
+    MIN_INTERVAL_MINUTES,
+    BackgroundJob,
+    BackgroundJobError,
+    append_log,
+    delete_job,
+    load_job,
+    read_log,
+    save_job,
+)
+from frog.scheduler import default_scheduler
+from frog.scheduler.windows import SchedulerError
 from flask import make_response, render_template, request, jsonify
 from frog.backend.core.globals import client_handler, scrape_handler
 from frog.backend.core.interface_classes.Credentials import (
@@ -44,6 +58,11 @@ MEASUREMENT_KEYS = (
     "media_download",
     "media_categories",
     "media_max_mb",
+    "collect_channel_stats",
+    "collect_comments",
+    "comments_max_posts",
+    "comments_max_per_thread",
+    "recheck_comments",
 )
 
 
@@ -73,7 +92,15 @@ def scraper_route_measurement_config():
             {str(c) for c in updated["media_categories"]}
         )
         updated["media_max_mb"] = float(updated["media_max_mb"])
+        for key in ("collect_channel_stats", "collect_comments", "recheck_comments"):
+            updated[key] = bool(updated[key])
+        for key in ("comments_max_posts", "comments_max_per_thread"):
+            if float(updated[key]) != int(float(updated[key])):
+                raise ValueError(f"{key} must be a whole number")
+            updated[key] = int(float(updated[key]))
         CollectionConfig(  # validates all values
+            comments_max_posts=updated["comments_max_posts"],
+            comments_max_per_thread=updated["comments_max_per_thread"],
             recheck_hours=tuple(updated["recheck_hours"]),
             media_download=updated["media_download"],
             media_categories=tuple(updated["media_categories"]),
@@ -103,6 +130,130 @@ def scraper_route_monitor():
         )
     status, result = monitor_scheduler.start([str(r) for r in refs], float(interval))
     return make_response(jsonify(result), status)
+
+
+# Background monitoring (Windows Task Scheduler) -----------------------------
+
+# Replaced in tests by a scheduler with a fake command runner.
+scheduler_factory = default_scheduler
+
+BACKGROUND_UNSUPPORTED = (
+    "Background monitoring with the Task Scheduler is available on Windows. "
+    "On macOS or Linux, run 'python -m frog background-run' from cron or "
+    "launchd after saving a background job here, or use 'python -m frog monitor'."
+)
+
+
+def _background_runs(limit: int = 10) -> list:
+    rows = sqlite_db.connection().execute(
+        "SELECT r.run_id, r.started_at, r.finished_at, r.status, "
+        "COALESCE(SUM(c.new_messages), 0) AS new_messages, "
+        "COALESCE(SUM(c.comments_new), 0) AS new_comments, "
+        "COUNT(c.id) AS channels "
+        "FROM scrape_runs AS r LEFT JOIN scrape_run_channels AS c USING (run_id) "
+        "WHERE json_extract(r.config_json, '$.mode') = 'background' "
+        "GROUP BY r.run_id ORDER BY r.started_at DESC LIMIT ?",
+        (limit,),
+    )
+    return [dict(row) for row in rows]
+
+
+def _background_status() -> dict:
+    scheduler = scheduler_factory()
+    job = load_job()
+    task = asdict(scheduler.info()) if scheduler is not None else None
+    return {
+        "supported": scheduler is not None,
+        "message": None if scheduler is not None else BACKGROUND_UNSUPPORTED,
+        "job": (
+            None
+            if job is None
+            else {
+                "refs": list(job.refs),
+                "interval_minutes": job.interval_minutes,
+                "until": job.until.isoformat() if job.until else None,
+                "wake_to_run": job.wake_to_run,
+                "created_at": job.created_at,
+            }
+        ),
+        "task": task,
+        "runs": _background_runs(),
+        "log": read_log(lines=20),
+        "min_interval_minutes": MIN_INTERVAL_MINUTES,
+    }
+
+
+@scraper_route.route("/background", methods=["GET", "POST", "DELETE"])
+def scraper_route_background():
+    """Monitoring while FROG is closed: save the job and register the task."""
+    if request.method == "GET":
+        return jsonify(_background_status())
+    scheduler = scheduler_factory()
+    if request.method == "DELETE":
+        try:
+            if scheduler is not None:
+                scheduler.delete()
+        except SchedulerError as e:
+            return make_response({"message": f"Windows: {e}"}, 500)
+        delete_job()
+        append_log("[stopped] background monitoring switched off in FROG")
+        return jsonify(_background_status())
+    body = request.json or {}
+    refs = body.get("refs")
+    if not isinstance(refs, list) or not refs:
+        return make_response({"message": "Add at least one channel."}, 400)
+    try:
+        until = body.get("until")
+        job = BackgroundJob(
+            refs=tuple(dict.fromkeys(str(r).strip() for r in refs if str(r).strip())),
+            interval_minutes=int(body.get("interval_minutes", 60)),
+            until=datetime.date.fromisoformat(until) if until else None,
+            wake_to_run=bool(body.get("wake_to_run", False)),
+            settings=measurement_settings(scrape_handler.cfg()),
+            created_at=datetime.datetime.now(datetime.timezone.utc).isoformat(
+                timespec="seconds"
+            ),
+        )
+        if job.until is not None and job.until < datetime.date.today():
+            raise BackgroundJobError("the end date is in the past")
+    except (BackgroundJobError, TypeError, ValueError) as e:
+        return make_response({"message": f"Invalid settings: {e}"}, 400)
+    save_job(job)
+    if scheduler is None:
+        return make_response(
+            {**_background_status(), "message": BACKGROUND_UNSUPPORTED}, 201
+        )
+    try:
+        scheduler.create(
+            interval_minutes=job.interval_minutes,
+            until=job.until,
+            wake_to_run=job.wake_to_run,
+            description=f"F-R-O-G: collect {len(job.refs)} channel(s) every "
+            f"{job.interval_minutes} minutes while FROG is closed.",
+        )
+    except SchedulerError as e:
+        delete_job()
+        return make_response({"message": f"Windows did not create the task: {e}"}, 500)
+    append_log(
+        f"[scheduled] {len(job.refs)} channel(s) every {job.interval_minutes} min"
+        + (f" until {job.until}" if job.until else "")
+    )
+    return make_response(jsonify(_background_status()), 201)
+
+
+@scraper_route.route("/background/run-now", methods=["POST"])
+def scraper_route_background_run_now():
+    """Start the background task once now (to test it)."""
+    scheduler = scheduler_factory()
+    if scheduler is None or load_job() is None:
+        return make_response({"message": "No background monitoring set up."}, 404)
+    try:
+        scheduler.run_now()
+    except SchedulerError as e:
+        return make_response({"message": f"Windows: {e}"}, 500)
+    return jsonify(
+        {"message": "Started. The result appears in the list below in a minute."}
+    )
 
 
 @scraper_route.route("/progress")

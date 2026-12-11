@@ -556,9 +556,144 @@ WHERE f.from_peer_type = 'channel'
   AND (o.message_id IS NULL OR o.deleted_detected_at IS NOT NULL);
 """
 
+# Baustein 2: comments from linked discussion groups, channel-level snapshots.
+_COMMENTS = """
+-- Comments are stored as ordinary messages of the discussion group
+-- (channel_id = discussion group); this table links each channel post to its
+-- comment thread and keeps the incremental state per thread.
+CREATE TABLE comment_threads (
+    channel_id            INTEGER NOT NULL,
+    message_id            INTEGER NOT NULL,
+    discussion_channel_id INTEGER NOT NULL,
+    discussion_top_id     INTEGER,
+    max_seen_id           INTEGER NOT NULL DEFAULT 0,
+    replies_reported      INTEGER,
+    comments_stored       INTEGER NOT NULL DEFAULT 0,
+    first_fetched_at      TEXT NOT NULL,
+    last_fetched_at       TEXT NOT NULL,
+    last_run_id           TEXT REFERENCES scrape_runs (run_id) ON DELETE SET NULL,
+    status                TEXT NOT NULL
+        CHECK (status IN ('complete', 'limited', 'partial', 'unavailable')),
+    PRIMARY KEY (channel_id, message_id),
+    FOREIGN KEY (channel_id, message_id)
+        REFERENCES messages (channel_id, message_id) ON DELETE CASCADE
+);
+CREATE INDEX idx_threads_discussion
+    ON comment_threads (discussion_channel_id, discussion_top_id);
+
+-- Channel-level time series (one row per channel and run): subscribers etc.
+CREATE TABLE channel_snapshots (
+    snapshot_id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    channel_id               INTEGER NOT NULL
+        REFERENCES channels (channel_id) ON DELETE CASCADE,
+    observed_at              TEXT NOT NULL,
+    run_id                   TEXT REFERENCES scrape_runs (run_id) ON DELETE SET NULL,
+    participants_count       INTEGER,
+    online_count             INTEGER,
+    admins_count             INTEGER,
+    kicked_count             INTEGER,
+    banned_count             INTEGER,
+    linked_chat_id           INTEGER,
+    pinned_msg_id            INTEGER,
+    slowmode_seconds         INTEGER,
+    ttl_period               INTEGER,
+    boosts_applied           INTEGER,
+    reactions_mode           TEXT,
+    available_reactions_json TEXT,
+    about                    TEXT,
+    raw_json                 TEXT NOT NULL
+);
+CREATE INDEX idx_channel_snapshots ON channel_snapshots (channel_id, observed_at);
+
+ALTER TABLE scrape_run_channels ADD COLUMN comments_new INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE scrape_run_channels ADD COLUMN comment_threads INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE scrape_run_channels ADD COLUMN comments_rechecked INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE scrape_run_channels ADD COLUMN comments_deleted INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE scrape_run_channels ADD COLUMN channel_snapshot INTEGER NOT NULL DEFAULT 0;
+-- Optional steps that were skipped (JSON object step -> reason, e.g. flood wait).
+ALTER TABLE scrape_run_channels ADD COLUMN skipped_steps_json TEXT;
+
+-- One row per comment with the channel post it belongs to. Direct replies
+-- to the thread start carry its ID in reply_to_msg_id, nested replies in
+-- reply_to_top_id.
+CREATE VIEW v_comments AS
+SELECT t.channel_id                 AS post_channel_id,
+       t.message_id                 AS post_message_id,
+       m.channel_id                 AS discussion_channel_id,
+       m.message_id                 AS comment_id,
+       m.date_utc,
+       m.first_seen_at,
+       m.text,
+       m.media_type,
+       m.sender_type,
+       m.sender_peer_id,
+       m.reply_to_msg_id,
+       m.reply_to_top_id,
+       CASE WHEN m.reply_to_top_id IS NULL THEN 1 ELSE 0 END AS direct_reply,
+       m.edit_date_utc,
+       m.current_version,
+       m.deleted_detected_at,
+       m.disappearance_cause
+FROM comment_threads AS t
+JOIN messages AS m
+  ON m.channel_id = t.discussion_channel_id
+ AND COALESCE(m.reply_to_top_id, m.reply_to_msg_id) = t.discussion_top_id;
+"""
+
+# Baustein 2: retention / erasure (GDPR storage limitation, data subject
+# requests) and an accountability log of every such action.
+_DATA_MANAGEMENT = """
+ALTER TABLE messages ADD COLUMN content_erased_at TEXT;
+
+-- SQLite cannot alter CHECK constraints: rebuild message_media with 'erased'.
+CREATE TABLE message_media_v6 (
+    channel_id      INTEGER NOT NULL,
+    message_id      INTEGER NOT NULL,
+    category        TEXT NOT NULL,
+    tg_file_kind    TEXT NOT NULL CHECK (tg_file_kind IN ('photo', 'document')),
+    tg_file_id      INTEGER NOT NULL,
+    mime_type       TEXT,
+    size_bytes      INTEGER,
+    duration_s      REAL,
+    width           INTEGER,
+    height          INTEGER,
+    file_name       TEXT,
+    download_status TEXT NOT NULL DEFAULT 'not_requested'
+        CHECK (download_status IN ('not_requested', 'downloaded', 'skipped_type',
+                                   'skipped_size', 'failed', 'unavailable',
+                                   'erased')),
+    sha256          TEXT,
+    local_path      TEXT,
+    downloaded_at   TEXT,
+    error           TEXT,
+    PRIMARY KEY (channel_id, message_id),
+    FOREIGN KEY (channel_id, message_id)
+        REFERENCES messages (channel_id, message_id) ON DELETE CASCADE
+);
+INSERT INTO message_media_v6 SELECT * FROM message_media;
+DROP TABLE message_media;
+ALTER TABLE message_media_v6 RENAME TO message_media;
+CREATE INDEX idx_media_file ON message_media (tg_file_kind, tg_file_id);
+CREATE INDEX idx_media_sha ON message_media (sha256);
+
+-- Accountability (Art. 5(2) GDPR): what was deleted or minimised, when, how
+-- much. Parameters never contain user IDs in clear text (pseudonym instead).
+CREATE TABLE data_management_log (
+    action_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    action        TEXT NOT NULL,
+    parameters_json TEXT NOT NULL,
+    performed_at  TEXT NOT NULL,
+    affected_json TEXT NOT NULL,
+    tool_version  TEXT NOT NULL,
+    note          TEXT
+);
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline", _BASELINE),
     Migration(2, "fulltext_fts5", _FULLTEXT),
     Migration(3, "peer_profiles", _PROFILES),
     Migration(4, "ephemerality", _EPHEMERALITY),
+    Migration(5, "comments_channel_snapshots", _COMMENTS),
+    Migration(6, "data_management", _DATA_MANAGEMENT),
 )
