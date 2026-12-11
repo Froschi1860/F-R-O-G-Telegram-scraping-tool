@@ -27,6 +27,7 @@ management and pseudonymised sharing.
 
 ### Studies that used F-R-O-G
 - Primig, F. (2024). Thinking different as an act of resistance: Reconceptualizing the German protests in the COVID-19 pandemic as an emergent counter-knowledge order. *Discourse & Society, 35*(4), 481–498. https://doi.org/10.1177/09579265241231593 (early version of F-R-O-G)
+- Gong, B. (2025). Opportunities for extremism: A comparative study of German far-right social movement networks on Twitter/X, Telegram, and Gettr. *Information, Communication & Society*. https://doi.org/10.1080/1369118X.2025.2558151 (Telegram accounts of far-right social movements, 2022–2023)
 - Stede, M., & Memminger, R. (2025). AfD-CCC: Analyzing the climate change discourse of a German right-wing political party. In *Proceedings of the Fourth Workshop on NLP for Positive Impact (NLP4PI)* (pp. 163–174). Association for Computational Linguistics. https://doi.org/10.18653/v1/2025.nlp4pi-1.14 (Telegram posts of AfD channels, 2019–2025)
 
 ### Publications citing F-R-O-G
