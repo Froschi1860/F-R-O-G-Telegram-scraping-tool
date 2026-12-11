@@ -12,6 +12,9 @@ from frog.backend.core.interface_classes.ClientHandler import (
     disconnect_client,
 )
 from frog.backend.core.interface_classes.Channel import query_meta_data
+from frog.backend.core.db import pseudonymizer, sqlite_db
+from frog.collection.collector import CollectionConfig
+from frog.storage.runs import add_seeds, finish_run, start_run
 from frog.backend.core.scraper_util.mapper_util import map_ref_to_id
 from .util import start_scraper_thread
 
@@ -95,6 +98,9 @@ async def scrape_channels():
         ):
             return make_response({"message": "Too few jobs remaining."}, 404)
         scrape_handler.add_to_queue(refs)
+        run_id = scrape_handler.run_id()
+        if run_id is not None:
+            add_seeds(sqlite_db, run_id, [str(ref) for ref in refs])
         return make_response({"jobs": scrape_handler.scraper_queue().qsize()}, 201)
     if request.method == "POST":
         try:
@@ -102,15 +108,34 @@ async def scrape_channels():
         except ValueError:
             return make_response({"message": "Scraper jobs already scheduled."}, 409)
         scrape_handler.reset_errors_on_scrape()
-        scraper_threads = list()
-        all_credentials = query_all_credentials()
-        for cred in all_credentials:
-            if client_handler.is_ready_for_scraping(cred):
-                scraper_threads.append(
-                    start_scraper_thread(scrape_handler, client_handler, cred)
-                )
-        if len(scraper_threads) == 0:
+        ready_credentials = [
+            cred
+            for cred in query_all_credentials()
+            if client_handler.is_ready_for_scraping(cred)
+        ]
+        # Provenance: one run per scraper job (configuration, seeds, accounts).
+        run_id = start_run(
+            sqlite_db,
+            run_type="scrape",
+            config=CollectionConfig.from_legacy_cfg(
+                scrape_handler.cfg()
+            ).to_json_dict(),
+            pseudonymization_fingerprint=pseudonymizer.fingerprint,
+            seeds=[str(ref) for ref in refs],
+            accounts=[
+                pseudonymizer.account(cred.phone()) for cred in ready_credentials
+            ],
+        )
+        if len(ready_credentials) == 0:
+            finish_run(sqlite_db, run_id, status="failed")
+            scrape_handler.reset_queue()
             return make_response({"message": "No scrapers available."}, 404)
+        scrape_handler.set_run_id(run_id)
+        scraper_threads = list()
+        for cred in ready_credentials:
+            scraper_threads.append(
+                start_scraper_thread(scrape_handler, client_handler, cred)
+            )
         body = jsonify(
             {
                 "threads": len(scraper_threads),

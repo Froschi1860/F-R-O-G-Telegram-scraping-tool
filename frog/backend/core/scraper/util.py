@@ -1,16 +1,10 @@
 import threading
 import asyncio
-import time
 import traceback
 import queue
 import telethon
 from telethon.errors import ChannelPrivateError
-from frog.backend.core.interface_classes.Channel import (
-    save_msgs,
-    ChannelMeta,
-    query_meta_data,
-    save_meta_data,
-)
+from frog.backend.core.db import pseudonymizer, sqlite_db
 from frog.backend.core.interface_classes.ErrorLog import (
     write_error_log,
     FLOOD_WAIT_ABORT_THRESHOLD,
@@ -27,9 +21,10 @@ from frog.backend.core.interface_classes.ClientHandler import (
     disconnect_client,
 )
 from frog.backend.core.interface_classes.ScrapeHandler import ScrapeHandler
-from frog.backend.core.scraper_util import get_channel_users, scrape_channel
 from frog.backend.core.scraper_util.mapper_util import map_ref_to_id
 from frog.backend.core.interface_classes.Credentials import Credentials
+from frog.collection.collector import CollectionConfig, collect_channel
+from frog.storage.runs import finish_run, start_run
 
 
 def start_scraper_thread(
@@ -58,6 +53,22 @@ def run_scraper_thread(
     loop.close()
 
 
+def finish_run_if_last_worker(scrape_handler: ScrapeHandler, phone: str) -> None:
+    """Mark this worker as done; the last active worker closes the provenance run."""
+    scrape_handler.scraper_done(phone)
+    if scrape_handler.any_active_scraper():
+        return
+    run_id = scrape_handler.pop_run_id()
+    if run_id is None:
+        return
+    status = (
+        "completed"
+        if scrape_handler.errors_on_scrape() == 0
+        else "completed_with_errors"
+    )
+    finish_run(sqlite_db, run_id, status=status)
+
+
 ## Create an intermediary function that maps ref to id and consumes queue to call scrape_single_channel
 async def scrape_multiple_channels(
     scrape_handler: ScrapeHandler,
@@ -68,7 +79,7 @@ async def scrape_multiple_channels(
     scrape_handler.set_active_scraper(phone)
     while True:
         if client_handler.all_numbers_unable_to_scrape(query_all_credentials()):
-            scrape_handler.scraper_done(phone)
+            finish_run_if_last_worker(scrape_handler, phone)
             scrape_handler.reset_queue()
             return
         channel_id = 0
@@ -76,7 +87,7 @@ async def scrape_multiple_channels(
             client = await start_client(credentials.as_dict(), client_handler)
             if client == None:
                 scrape_handler.scraper_queue().join()
-                scrape_handler.scraper_done(phone)
+                finish_run_if_last_worker(scrape_handler, phone)
                 return
             ref = scrape_handler.scraper_queue().get(False)
 
@@ -96,7 +107,7 @@ async def scrape_multiple_channels(
         if not scrape_handler.user_queue_reset():
             scrape_handler.scraper_queue().task_done()
 
-    scrape_handler.scraper_done(phone)
+    finish_run_if_last_worker(scrape_handler, phone)
     scrape_handler.scraper_queue().join()
     scrape_handler.reset_queue()
 
@@ -108,32 +119,52 @@ async def scrape_single_channel(
 ) -> None:
     phone = credentials.as_dict()["phone"]
     channel_id = scrape_handler.cur_id(phone)
-    meta = query_meta_data(channel_id)
-    if meta == None:
-        meta = ChannelMeta()
-    cfg = scrape_handler.cfg()
-    if not cfg["force_full"]:
-        cfg["min_id"] = meta.last_msg_id()
+    config = CollectionConfig.from_legacy_cfg(scrape_handler.cfg())
+    run_id = scrape_handler.run_id()
+    own_run = run_id is None
+    if own_run:
+        # Defensive: every collection is attributable to a provenance run.
+        run_id = start_run(
+            sqlite_db,
+            run_type="scrape",
+            config=config.to_json_dict(),
+            pseudonymization_fingerprint=pseudonymizer.fingerprint,
+            seeds=[str(channel_id)],
+            accounts=[pseudonymizer.account(phone)],
+        )
     client = await start_client(credentials.as_dict(), client_handler)
     if client == None:
+        if own_run:
+            finish_run(sqlite_db, run_id, status="failed")
         return
+    failed = False
     try:
-        msgs = await scrape_channel(client, cfg, scrape_handler, phone)
-        channel_users = get_channel_users(msgs)
-        meta.update_channel_users(channel_users)
-        msgs = include_type_in_msg_headers(msgs)
-        save_msgs(channel_id, msgs)
-        meta.set_last_access(time.localtime())
-        meta.set_accessible()
-        if len(msgs) > 0:
-            meta.set_last_msg_id(int(max(msgs.keys())))
+        result = await collect_channel(
+            db=sqlite_db,
+            pseudonymizer=pseudonymizer,
+            client=client,
+            channel_id=channel_id,
+            run_id=run_id,
+            account_key=pseudonymizer.account(phone),
+            config=config,
+            should_abort=lambda: scrape_handler.abort_scraper(phone),
+        )
+        if result.status == "aborted":
+            scrape_handler.reset_abort_scraper(phone)
+        if result.skipped:
+            write_error_log(
+                "MessageSkipped",
+                f"{result.skipped} message(s) of channel {channel_id} could not be "
+                "normalised and were skipped.",
+            )
     except ChannelPrivateError:
+        failed = True
         write_error_log(
             "ChannelPrivateError", f"The channel with id {channel_id} is private."
         )
-        meta.reset_accessible()
         scrape_handler.set_error_on_scrape()
     except telethon.errors.FloodWaitError as e:
+        failed = True
         scrape_handler.set_error_on_scrape()
         credentials.add_flood_wait(e.seconds)
         update_credentials_flood_wait(credentials)
@@ -150,20 +181,14 @@ async def scrape_single_channel(
             )
             await asyncio.sleep(e.seconds * 2)
     except Exception:
+        failed = True
         write_error_log("Unknown", traceback.format_exc())
         scrape_handler.set_error_on_scrape()
-    save_meta_data(channel_id, meta)
+    finally:
+        if own_run:
+            finish_run(
+                sqlite_db,
+                run_id,
+                status="completed_with_errors" if failed else "completed",
+            )
     await disconnect_client(credentials.as_dict(), client, client_handler)
-
-
-def include_type_in_msg_headers(msgs: dict) -> dict:
-    """Replaces "_" in message keys with "type" """
-    out = dict()
-    for key, value in msgs.items():
-        if type(value) == dict:
-            out[key] = include_type_in_msg_headers(value)
-            continue
-        if key == "_":
-            key = "type"
-        out[key] = value
-    return out

@@ -1,4 +1,7 @@
+import threading
 from queue import Queue
+
+DEFAULT_RECHECK_DAYS = [1, 7, 30]
 
 
 class ScrapeHandler:
@@ -12,6 +15,8 @@ class ScrapeHandler:
         self._last_scraped = {}
         self._abort_scraper = {}
         self._errors_on_scrape = 0
+        self._run_id = None  # provenance: ID of the running scrape run
+        self._run_lock = threading.Lock()
         for phone in phone_numbers:
             self._active_scraper[phone] = False
             self._cur_id[phone] = 0
@@ -28,6 +33,11 @@ class ScrapeHandler:
             "min_id": 0,  # Up to id x are skipped
             "hash": 0,
             "force_full": False,
+            # Baustein 1: engagement re-checks (days after publication)
+            "recheck_days": list(DEFAULT_RECHECK_DAYS),
+            "full_recheck": False,  # re-request every stored message (deletion audit)
+            "max_rechecks_per_channel": 5000,
+            "date_bounds_timezone": "UTC",  # timezone of start/end date in the config
         }
 
     def scraper_queue(self) -> Queue:
@@ -149,6 +159,11 @@ class ScrapeHandler:
             "min_id": 0,  # Up to id x are skipped
             "hash": 0,
             "force_full": False,
+            # Baustein 1: engagement re-checks (days after publication)
+            "recheck_days": list(DEFAULT_RECHECK_DAYS),
+            "full_recheck": False,  # re-request every stored message (deletion audit)
+            "max_rechecks_per_channel": 5000,
+            "date_bounds_timezone": "UTC",  # timezone of start/end date in the config
         }
 
     def scraper_done(self, phone: str) -> None:
@@ -156,3 +171,19 @@ class ScrapeHandler:
             self.set_last_scraped(self.cur_id(phone), phone)
             self.reset_cur_id(phone)
             self.reset_active_scraper(phone)
+
+    # Provenance (Baustein 1) -------------------------------------------------
+
+    def run_id(self):
+        with self._run_lock:
+            return self._run_id
+
+    def set_run_id(self, run_id: str) -> None:
+        with self._run_lock:
+            self._run_id = run_id
+
+    def pop_run_id(self):
+        """Return and clear the run ID atomically (only one worker closes a run)."""
+        with self._run_lock:
+            run_id, self._run_id = self._run_id, None
+            return run_id

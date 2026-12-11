@@ -1,0 +1,344 @@
+"""Versioned SQL schema of the FROG research database.
+
+Conventions
+-----------
+* All timestamps are TEXT in UTC, fixed-width ``YYYY-MM-DDTHH:MM:SS.ffffffZ``
+  (see :mod:`frog.collection.timeutil`); lexicographic order = time order.
+* User identifiers only ever appear as pseudonyms (``u_…``), never as raw IDs.
+* Derived network tables (forwards, URLs, mentions, hashtags) always reflect
+  the *current* version of a message; earlier versions stay available in
+  ``message_versions.raw_json``.
+
+Never edit a released migration: add a new one instead.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+_NAME_RE = re.compile(r"^[a-z0-9_]+$")
+
+
+@dataclass(frozen=True)
+class Migration:
+    version: int
+    name: str
+    sql: str
+
+    def __post_init__(self) -> None:
+        if not _NAME_RE.match(self.name):
+            raise ValueError(f"invalid migration name {self.name!r}")
+
+
+_BASELINE = """
+CREATE TABLE settings (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+-- Provenance -------------------------------------------------------------
+
+CREATE TABLE scrape_runs (
+    run_id                       TEXT PRIMARY KEY,
+    run_type                     TEXT NOT NULL
+        CHECK (run_type IN ('scrape', 'recheck', 'legacy_import')),
+    status                       TEXT NOT NULL
+        CHECK (status IN ('running', 'completed', 'completed_with_errors',
+                          'aborted', 'failed')),
+    started_at                   TEXT NOT NULL,
+    finished_at                  TEXT,
+    tool_version                 TEXT NOT NULL,
+    git_commit                   TEXT,
+    python_version               TEXT NOT NULL,
+    telethon_version             TEXT,
+    sqlite_version               TEXT NOT NULL,
+    platform                     TEXT NOT NULL,
+    storage_timezone             TEXT NOT NULL DEFAULT 'UTC',
+    pseudonymization_fingerprint TEXT NOT NULL,
+    config_json                  TEXT NOT NULL,
+    accounts_json                TEXT NOT NULL DEFAULT '[]',
+    notes                        TEXT
+);
+
+CREATE TABLE scrape_run_seeds (
+    run_id      TEXT NOT NULL REFERENCES scrape_runs (run_id) ON DELETE CASCADE,
+    position    INTEGER NOT NULL,
+    channel_ref TEXT NOT NULL,
+    added_at    TEXT NOT NULL,
+    PRIMARY KEY (run_id, position)
+);
+
+CREATE TABLE scrape_run_channels (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id              TEXT NOT NULL REFERENCES scrape_runs (run_id) ON DELETE CASCADE,
+    channel_id          INTEGER NOT NULL,
+    account_key         TEXT,
+    started_at          TEXT NOT NULL,
+    finished_at         TEXT,
+    status              TEXT NOT NULL
+        CHECK (status IN ('running', 'completed', 'aborted', 'private',
+                          'flood_wait', 'failed')),
+    stop_reason         TEXT,
+    watermark_before    INTEGER,
+    watermark_after     INTEGER,
+    new_messages        INTEGER NOT NULL DEFAULT 0,
+    refetched_messages  INTEGER NOT NULL DEFAULT 0,
+    rechecked_messages  INTEGER NOT NULL DEFAULT 0,
+    edited_messages     INTEGER NOT NULL DEFAULT 0,
+    deleted_messages    INTEGER NOT NULL DEFAULT 0,
+    reappeared_messages INTEGER NOT NULL DEFAULT 0,
+    moderation_changes  INTEGER NOT NULL DEFAULT 0,
+    error_type          TEXT,
+    error_message       TEXT
+);
+CREATE INDEX idx_run_channels_run ON scrape_run_channels (run_id);
+CREATE INDEX idx_run_channels_channel ON scrape_run_channels (channel_id, started_at);
+
+CREATE TABLE legacy_imports (
+    source_sha256    TEXT PRIMARY KEY,
+    source_path      TEXT NOT NULL,
+    source_size      INTEGER NOT NULL,
+    source_mtime_ns  INTEGER NOT NULL,
+    imported_at      TEXT NOT NULL,
+    run_id           TEXT REFERENCES scrape_runs (run_id) ON DELETE SET NULL,
+    channels         INTEGER NOT NULL,
+    messages         INTEGER NOT NULL,
+    skipped_messages INTEGER NOT NULL,
+    name_id_mappings INTEGER NOT NULL
+);
+
+-- Channels ---------------------------------------------------------------
+
+CREATE TABLE channels (
+    channel_id         INTEGER PRIMARY KEY,
+    username           TEXT,
+    title              TEXT,
+    accessible         INTEGER NOT NULL DEFAULT 1 CHECK (accessible IN (0, 1)),
+    first_seen_at      TEXT NOT NULL,
+    last_access_at     TEXT,
+    last_scraped_at    TEXT,
+    last_msg_id        INTEGER NOT NULL DEFAULT 0,
+    legacy_last_access TEXT
+);
+
+CREATE TABLE channel_refs (
+    channel_id    INTEGER NOT NULL REFERENCES channels (channel_id) ON DELETE CASCADE,
+    channel_ref   TEXT NOT NULL,
+    first_seen_at TEXT NOT NULL,
+    PRIMARY KEY (channel_id, channel_ref)
+);
+
+CREATE TABLE name_id_map (
+    channel_ref TEXT PRIMARY KEY,
+    channel_id  INTEGER NOT NULL,
+    created_at  TEXT NOT NULL
+);
+CREATE INDEX idx_name_id_map_channel ON name_id_map (channel_id);
+
+-- Messages ---------------------------------------------------------------
+
+CREATE TABLE messages (
+    row_id              INTEGER PRIMARY KEY,
+    channel_id          INTEGER NOT NULL REFERENCES channels (channel_id) ON DELETE CASCADE,
+    message_id          INTEGER NOT NULL,
+    message_kind        TEXT NOT NULL CHECK (message_kind IN ('message', 'service')),
+    date_utc            TEXT NOT NULL,
+    first_seen_at       TEXT NOT NULL,
+    first_seen_run_id   TEXT REFERENCES scrape_runs (run_id) ON DELETE SET NULL,
+    last_seen_at        TEXT NOT NULL,
+    current_version     INTEGER NOT NULL,
+    content_hash        TEXT NOT NULL,
+    edit_date_utc       TEXT,
+    text                TEXT,
+    media_type          TEXT,
+    grouped_id          INTEGER,
+    post_author         TEXT,
+    sender_type         TEXT,
+    sender_peer_id      INTEGER,
+    sender_user_key     TEXT,
+    via_bot_id          INTEGER,
+    reply_to_msg_id     INTEGER,
+    reply_to_top_id     INTEGER,
+    reply_to_peer_type  TEXT,
+    reply_to_peer_id    INTEGER,
+    replies_channel_id  INTEGER,
+    service_action      TEXT,
+    moderation_json     TEXT,
+    deleted_detected_at TEXT,
+    deleted_run_id      TEXT REFERENCES scrape_runs (run_id) ON DELETE SET NULL,
+    UNIQUE (channel_id, message_id)
+);
+CREATE INDEX idx_messages_date ON messages (channel_id, date_utc);
+CREATE INDEX idx_messages_reply ON messages (channel_id, reply_to_msg_id);
+CREATE INDEX idx_messages_sender ON messages (sender_user_key);
+
+CREATE TABLE message_versions (
+    channel_id    INTEGER NOT NULL,
+    message_id    INTEGER NOT NULL,
+    version       INTEGER NOT NULL,
+    observed_at   TEXT NOT NULL,
+    run_id        TEXT REFERENCES scrape_runs (run_id) ON DELETE SET NULL,
+    edit_date_utc TEXT,
+    content_hash  TEXT NOT NULL,
+    text          TEXT,
+    raw_format    TEXT NOT NULL,
+    raw_json      TEXT NOT NULL,
+    PRIMARY KEY (channel_id, message_id, version),
+    FOREIGN KEY (channel_id, message_id)
+        REFERENCES messages (channel_id, message_id) ON DELETE CASCADE
+);
+
+CREATE TABLE engagement_snapshots (
+    snapshot_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    channel_id      INTEGER NOT NULL,
+    message_id      INTEGER NOT NULL,
+    run_id          TEXT REFERENCES scrape_runs (run_id) ON DELETE SET NULL,
+    scraped_at      TEXT NOT NULL,
+    age_seconds     INTEGER NOT NULL,
+    timing_quality  TEXT NOT NULL CHECK (timing_quality IN ('exact', 'legacy_upper_bound')),
+    source          TEXT NOT NULL
+        CHECK (source IN ('initial', 'refetch', 'recheck', 'legacy_import')),
+    views           INTEGER,
+    forwards        INTEGER,
+    replies         INTEGER,
+    reactions_total INTEGER,
+    reactions_json  TEXT,
+    FOREIGN KEY (channel_id, message_id)
+        REFERENCES messages (channel_id, message_id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX uq_snapshots_run ON engagement_snapshots (channel_id, message_id, run_id);
+CREATE INDEX idx_snapshots_age ON engagement_snapshots (channel_id, message_id, age_seconds);
+
+CREATE TABLE message_events (
+    event_id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    channel_id       INTEGER NOT NULL,
+    message_id       INTEGER NOT NULL,
+    event_type       TEXT NOT NULL
+        CHECK (event_type IN ('edited', 'deleted', 'reappeared', 'moderation_changed')),
+    observed_at      TEXT NOT NULL,
+    previous_seen_at TEXT,
+    run_id           TEXT REFERENCES scrape_runs (run_id) ON DELETE SET NULL,
+    detail_json      TEXT,
+    FOREIGN KEY (channel_id, message_id)
+        REFERENCES messages (channel_id, message_id) ON DELETE CASCADE
+);
+CREATE INDEX idx_events_message ON message_events (channel_id, message_id, observed_at);
+CREATE INDEX idx_events_type ON message_events (event_type, observed_at);
+
+-- Network structures (current version) -------------------------------------
+
+CREATE TABLE message_forwards (
+    channel_id           INTEGER NOT NULL,
+    message_id           INTEGER NOT NULL,
+    from_peer_type       TEXT,
+    from_peer_id         INTEGER,
+    from_user_key        TEXT,
+    from_name_key        TEXT,
+    orig_post_id         INTEGER,
+    orig_date_utc        TEXT,
+    post_author          TEXT,
+    saved_from_peer_type TEXT,
+    saved_from_peer_id   INTEGER,
+    saved_from_msg_id    INTEGER,
+    imported             INTEGER NOT NULL DEFAULT 0 CHECK (imported IN (0, 1)),
+    psa_type             TEXT,
+    PRIMARY KEY (channel_id, message_id),
+    FOREIGN KEY (channel_id, message_id)
+        REFERENCES messages (channel_id, message_id) ON DELETE CASCADE
+);
+CREATE INDEX idx_forwards_origin ON message_forwards (from_peer_type, from_peer_id, orig_post_id);
+
+CREATE TABLE message_urls (
+    channel_id    INTEGER NOT NULL,
+    message_id    INTEGER NOT NULL,
+    position      INTEGER NOT NULL,
+    source        TEXT NOT NULL CHECK (source IN ('text', 'text_link', 'webpage', 'button')),
+    url           TEXT NOT NULL,
+    domain        TEXT,
+    tg_username   TEXT,
+    tg_post_id    INTEGER,
+    tg_channel_id INTEGER,
+    tg_invite     INTEGER NOT NULL DEFAULT 0 CHECK (tg_invite IN (0, 1)),
+    PRIMARY KEY (channel_id, message_id, position),
+    FOREIGN KEY (channel_id, message_id)
+        REFERENCES messages (channel_id, message_id) ON DELETE CASCADE
+);
+CREATE INDEX idx_urls_domain ON message_urls (domain);
+CREATE INDEX idx_urls_tg_username ON message_urls (tg_username);
+
+CREATE TABLE message_mentions (
+    channel_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    position   INTEGER NOT NULL,
+    kind       TEXT NOT NULL CHECK (kind IN ('username', 'user')),
+    value      TEXT NOT NULL,
+    PRIMARY KEY (channel_id, message_id, position),
+    FOREIGN KEY (channel_id, message_id)
+        REFERENCES messages (channel_id, message_id) ON DELETE CASCADE
+);
+CREATE INDEX idx_mentions_value ON message_mentions (kind, value);
+
+CREATE TABLE message_hashtags (
+    channel_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    position   INTEGER NOT NULL,
+    kind       TEXT NOT NULL CHECK (kind IN ('hashtag', 'cashtag')),
+    tag        TEXT NOT NULL,
+    PRIMARY KEY (channel_id, message_id, position),
+    FOREIGN KEY (channel_id, message_id)
+        REFERENCES messages (channel_id, message_id) ON DELETE CASCADE
+);
+CREATE INDEX idx_hashtags_tag ON message_hashtags (tag);
+
+-- Convenience views for researchers working directly with SQL / R / pandas -----
+
+CREATE VIEW v_engagement_latest AS
+SELECT s.*
+FROM engagement_snapshots AS s
+WHERE s.snapshot_id = (
+    SELECT s2.snapshot_id
+    FROM engagement_snapshots AS s2
+    WHERE s2.channel_id = s.channel_id AND s2.message_id = s.message_id
+    ORDER BY s2.scraped_at DESC, s2.snapshot_id DESC
+    LIMIT 1
+);
+
+CREATE VIEW v_forward_edges AS
+SELECT f.from_peer_id AS source_channel_id,
+       f.channel_id   AS target_channel_id,
+       f.orig_post_id AS source_message_id,
+       f.message_id   AS target_message_id,
+       f.orig_date_utc,
+       m.date_utc     AS forwarded_at_utc
+FROM message_forwards AS f
+JOIN messages AS m USING (channel_id, message_id)
+WHERE f.from_peer_type = 'channel';
+"""
+
+_FULLTEXT = """
+CREATE VIRTUAL TABLE messages_fts USING fts5 (
+    text,
+    content = 'messages',
+    content_rowid = 'row_id',
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+INSERT INTO messages_fts (messages_fts) VALUES ('rebuild');
+
+CREATE TRIGGER messages_fts_insert AFTER INSERT ON messages BEGIN
+    INSERT INTO messages_fts (rowid, text) VALUES (new.row_id, new.text);
+END;
+CREATE TRIGGER messages_fts_delete AFTER DELETE ON messages BEGIN
+    INSERT INTO messages_fts (messages_fts, rowid, text) VALUES ('delete', old.row_id, old.text);
+END;
+CREATE TRIGGER messages_fts_update AFTER UPDATE OF text ON messages BEGIN
+    INSERT INTO messages_fts (messages_fts, rowid, text) VALUES ('delete', old.row_id, old.text);
+    INSERT INTO messages_fts (rowid, text) VALUES (new.row_id, new.text);
+END;
+"""
+
+MIGRATIONS: tuple[Migration, ...] = (
+    Migration(1, "baseline", _BASELINE),
+    Migration(2, "fulltext_fts5", _FULLTEXT),
+)
