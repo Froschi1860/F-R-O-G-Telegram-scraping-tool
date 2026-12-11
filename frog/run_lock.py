@@ -4,6 +4,9 @@ Both the GUI and background runs open the same Telegram session files and
 database. A lock file is locked with the operating system's file locking
 (``msvcrt`` on Windows, ``fcntl`` elsewhere): the lock disappears
 automatically when the process ends, so a crash never leaves a stale lock.
+
+Who holds the lock is written to a separate ``.info`` file: on Windows a
+locked byte range cannot be read by other handles, not even to show a name.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ from typing import IO
 class RunLock:
     def __init__(self, path: str) -> None:
         self._path = path
+        self._info_path = path + ".info"
         self._handle: IO[bytes] | None = None
         self._mutex = threading.Lock()
         self.holder: str | None = None
@@ -33,10 +37,8 @@ class RunLock:
             except OSError:
                 handle.close()
                 return False
-            handle.seek(0)
-            handle.truncate()
-            handle.write(f"{holder} pid={os.getpid()}".encode())
-            handle.flush()
+            with open(self._info_path, "w", encoding="utf-8") as info:
+                info.write(f"{holder} (process {os.getpid()})")
             self._handle = handle
             self.holder = holder
             return True
@@ -64,8 +66,8 @@ class RunLock:
             probe.release()
             return None
         try:
-            with open(self._path, "rb") as handle:
-                return handle.read().decode(errors="replace") or "another FROG process"
+            with open(self._info_path, encoding="utf-8") as info:
+                return info.read().strip() or "another FROG process"
         except OSError:
             return "another FROG process"
 

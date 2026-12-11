@@ -58,9 +58,11 @@ def test_job_validation_and_round_trip(tmp_path: Path) -> None:
             BackgroundJob(**{"refs": ("@a",), "interval_minutes": 60, **bad})
 
 
-def test_run_lock_is_exclusive(tmp_path: Path) -> None:
+def test_run_lock_is_exclusive(tmp_path: Path, request: pytest.FixtureRequest) -> None:
     path = str(tmp_path / "app" / "scraper.lock")
     first, second = RunLock(path), RunLock(path)
+    request.addfinalizer(first.release)
+    request.addfinalizer(second.release)
     assert first.acquire("FROG window")
     assert not first.acquire("again"), "not re-entrant"
     assert not second.acquire("background run")
@@ -321,10 +323,13 @@ def test_background_cycle_collects_with_first_usable_account(tmp_path: Path) -> 
     assert len(log) == 2 and "[completed] 1 channel(s), 3 new messages" in log[0]
 
 
-def test_background_cycle_skips_and_stops(tmp_path: Path) -> None:
+def test_background_cycle_skips_and_stops(
+    tmp_path: Path, request: pytest.FixtureRequest
+) -> None:
     install = Install(tmp_path)
     # The GUI is collecting: skipped, nothing happens.
     gui = RunLock(str(tmp_path / "scraper.lock"))
+    request.addfinalizer(gui.release)
     assert gui.acquire("FROG window")
     busy = install.run()
     assert busy.status == "skipped" and "FROG window" in busy.message
