@@ -243,7 +243,8 @@ def zombie_db(db: Database) -> Database:
                 make_message(message_id, date=T0 + timedelta(minutes=message_id))
             )
     other = FakeChannel(OTHER, username="other")
-    for copy_id, original in ((1, 4), (2, 7)):
+    # 4: gap inside the collected range, 7: deleted later, 99: never collected
+    for copy_id, original in ((1, 4), (2, 7), (3, 99)):
         other.add(
             make_message(
                 copy_id,
@@ -329,8 +330,9 @@ def test_reconstruction_and_redaction_in_export(
         for r in _rows(with_zombies, "reconstructed_messages")
     }
     assert zombies == {
-        ("4", "never_observed", "copy of 4"),
+        ("4", "missing_in_range", "copy of 4"),
         ("7", "deleted", "copy of 7"),
+        ("99", "outside_collected_range", "copy of 99"),
     }
 
     redacted = export_dataset(

@@ -345,3 +345,20 @@ Zustand der Windows-Aufgabe (nächster und letzter Start) und ein Protokoll.
 Auf macOS und Linux gibt es keine Aufgabenplanung in FROG. Dort den Zeitplan
 speichern und `python -m frog background-run` per cron bzw. launchd starten,
 oder `python -m frog monitor` auf einem Server verwenden.
+
+## 11. Korrekturen nach dem ersten Praxistest (Patch 0017)
+
+* **Verbindungsabbrüche:** FROG verbindet sich nach kurzen Netzunterbrechungen
+  automatisch neu (bis zu 5 Versuche). Bisher (Einstellung aus v1.0) brach ein
+  Kanal bei einem einzigen Abbruch mit „Cannot send requests while disconnected“
+  ab, typischerweise während langer Mediendownloads; Kommentare und Nachprüfungen
+  dieses Kanals fehlten dann.
+* **Messeinstellungen bleiben gespeichert** (`AppData/measurement_settings.json`)
+  und gelten nach einem Neustart weiter, z. B. „Collect comments“. Das Zurücksetzen
+  der Scraper-Konfiguration lässt sie unverändert.
+* **Rekonstruktion genauer:** `original_status` unterscheidet jetzt
+  `deleted`/`expired` (beobachtet, später verschwunden), `missing_in_range`
+  (ID-Lücke innerhalb des erhobenen Bereichs, wahrscheinlich vor der Erhebung
+  gelöscht) und `outside_collected_range` (älter oder neuer als der erhobene
+  Bereich: nicht erhoben, kein Hinweis auf Löschung). Qualitätsbericht und
+  DMP-Bericht zählen nur noch die ersten drei.

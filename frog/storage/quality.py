@@ -134,7 +134,10 @@ def channel_quality(
                 lag_messages=len(lags),
                 lag_median_hours=median(lags) if lags else None,
                 lag_p90_hours=_quantile(lags, 0.9),
-                reconstructable_never_observed=reconstructable.get("never_observed", 0),
+                # Only originals inside the collected ID range count as gaps.
+                reconstructable_never_observed=reconstructable.get(
+                    "missing_in_range", 0
+                ),
                 reconstructable_deleted=reconstructable.get("deleted", 0)
                 + reconstructable.get("expired", 0),
             )

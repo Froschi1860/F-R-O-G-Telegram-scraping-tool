@@ -136,7 +136,10 @@ def report_facts(db: Database, paths: StoragePaths) -> dict[str, Any]:
         "content_erased": q(
             "SELECT COUNT(*) FROM messages WHERE content_erased_at IS NOT NULL"
         ),
-        "reconstructable": q("SELECT COUNT(*) FROM v_reconstructable_messages"),
+        "reconstructable": q(
+            "SELECT COUNT(*) FROM v_reconstructable_messages "
+            "WHERE original_status <> 'outside_collected_range'"
+        ),
         "media_metadata": q("SELECT COUNT(*) FROM message_media"),
         "media_downloaded": q(
             "SELECT COUNT(*) FROM message_media WHERE download_status = 'downloaded'"

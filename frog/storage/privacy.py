@@ -171,6 +171,11 @@ DELETION_EXPLANATION: tuple[ExplanationSection, ...] = (
             "the deletion of the original. FROG finds such copies of missing "
             "messages in your collected channels and exports them in "
             "reconstructed_messages.csv, clearly separated from observed messages.",
+            "Read the column original_status: 'deleted' and 'expired' were observed "
+            "and disappeared later; 'missing_in_range' lies in an ID gap of the "
+            "collected range (probably deleted before collection); "
+            "'outside_collected_range' is older or newer than what you collected "
+            "from that channel and says nothing about deletion.",
             "Ethics: authors deleted these messages. Their restoration touches the "
             "right to erasure (Art. 17 GDPR); Art. 17(3)(d) allows exceptions for "
             "scientific research only insofar as erasure would seriously impair "

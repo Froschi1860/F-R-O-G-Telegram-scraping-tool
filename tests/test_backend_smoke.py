@@ -290,6 +290,17 @@ GUI_1B_SCRIPT = textwrap.dedent("""
         "recheck_hours": [2, 1], "media_download": True, "media_categories": ["photo"],
         "collect_comments": True, "comments_max_posts": 30, "comments_max_per_thread": 5})
     result["cfg_saved"] = good.get_json()
+    from frog.app_paths import measurement_settings_path
+    from frog.backend.core.interface_classes.ScrapeHandler import ScrapeHandler
+    restarted = ScrapeHandler([])
+    restarted.load_measurement_settings(measurement_settings_path)
+    restarted.reset_cfg()
+    result["cfg_after_restart"] = [restarted.cfg()["collect_comments"],
+                                   restarted.cfg()["comments_max_posts"],
+                                   restarted.cfg()["recheck_hours"]]
+    from frog.backend.core.interface_classes.ClientHandler import create_client
+    tg = create_client({"phone": "+4900000", "api_id": 1, "api_hash": "x"})
+    result["reconnect"] = [tg._auto_reconnect, tg._connection_retries]
 
     started = client.post("/scraper/monitor", json={"refs": ["@demo"],
                                                     "interval_minutes": 0.005})
@@ -379,6 +390,8 @@ def test_gui_monitoring_and_measurement_settings(tmp_path: Path) -> None:
         result["cfg_saved"]["comments_max_posts"],
         result["cfg_saved"]["comments_max_per_thread"],
     ) == (True, 30, 5)
+    assert result["cfg_after_restart"] == [True, 30, [1.0, 2.0]]
+    assert result["reconnect"] == [True, 5]
     assert result["monitor_start"] == 201
     assert result["monitor_stopped"] == [False, True]
     assert len(result["runs"]) >= 3

@@ -1,3 +1,4 @@
+from frog.app_paths import measurement_settings_path
 from frog.auth.login import LoginManager, LoginStatus
 
 from .interface_classes.ClientHandler import ClientHandler, create_client
@@ -27,6 +28,8 @@ context = AppContext()
 phone_numbers = query_all_phone_numbers()
 client_handler = ClientHandler(phone_numbers)
 scrape_handler = ScrapeHandler(phone_numbers)
+# Measurement settings saved in an earlier session (comments, media, ...).
+scrape_handler.load_measurement_settings(measurement_settings_path)
 
 # API hashes of earlier versions move from the credentials file into the
 # system credential store (Windows Credential Manager, macOS Keychain, ...).
