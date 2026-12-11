@@ -105,6 +105,18 @@ def scraper_route_monitor():
     return make_response(jsonify(result), status)
 
 
+@scraper_route.route("/progress")
+def scraper_route_progress(scrape_handler=scrape_handler):
+    """Live counters of the current or most recent scraper job."""
+    return jsonify(
+        {
+            "active": scrape_handler.any_active_scraper(),
+            "job": scrape_handler.progress.snapshot(),
+            "errors": scrape_handler.errors_on_scrape(),
+        }
+    )
+
+
 @scraper_route.route("/active-scrapers")
 def scraper_route_active_scrapers(scrape_handler=scrape_handler):
     phone_numbers = query_all_phone_numbers()
@@ -177,6 +189,7 @@ async def scrape_channels():
         ):
             return make_response({"message": "Too few jobs remaining."}, 404)
         scrape_handler.add_to_queue(refs)
+        scrape_handler.progress.add_channels(len(refs))
         run_id = scrape_handler.run_id()
         if run_id is not None:
             add_seeds(sqlite_db, run_id, [str(ref) for ref in refs])

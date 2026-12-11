@@ -1,6 +1,8 @@
 import threading
 from queue import Queue
 
+from frog.backend.core.interface_classes.JobProgress import JobProgress
+
 DEFAULT_RECHECK_HOURS = [1, 6, 24, 168, 720]
 
 
@@ -19,6 +21,7 @@ class ScrapeHandler:
         self._run_lock = threading.Lock()
         self._job_finished_listeners = []  # e.g. the monitoring scheduler
         self._job_aborted = False
+        self.progress = JobProgress()  # live counters for the GUI
         for phone in phone_numbers:
             self._active_scraper[phone] = False
             self._cur_id[phone] = 0

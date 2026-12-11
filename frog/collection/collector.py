@@ -201,8 +201,12 @@ async def collect_channel(
     config: CollectionConfig,
     should_abort: Callable[[], bool] = lambda: False,
     clock: Callable[[], datetime] = utc_now,
+    on_progress: Callable[[ChannelCollectionResult], None] = lambda result: None,
 ) -> ChannelCollectionResult:
     """Fetch new messages and perform due re-checks for one channel.
+
+    ``on_progress`` is called with the running result after every stored batch
+    and every re-check chunk (for live progress displays).
 
     ``ChannelPrivateError`` and ``FloodWaitError`` are recorded in the run log
     and re-raised, so the caller keeps its account handling.
@@ -249,6 +253,7 @@ async def collect_channel(
             should_abort,
             clock,
             result,
+            on_progress,
         )
         if not result.aborted:
             await _recheck(
@@ -262,6 +267,7 @@ async def collect_channel(
                 clock,
                 result,
                 should_abort,
+                on_progress,
             )
     except ChannelPrivateError as exc:
         channel_store.set_accessible(
@@ -353,6 +359,7 @@ async def _fetch_new(
     should_abort: Callable[[], bool],
     clock: Callable[[], datetime],
     result: ChannelCollectionResult,
+    on_progress: Callable[[ChannelCollectionResult], None] = lambda result: None,
 ) -> set[int]:
     """Page backwards from the newest message; persist every batch immediately."""
     min_id = 0 if config.force_full else watermark
@@ -420,6 +427,7 @@ async def _fetch_new(
             observed.add(int(message.id))
             max_seen = max(max_seen, int(message.id))
         fetched += len(messages)
+        on_progress(result)
         if reached_lower:
             result.stop_reason = "start_date"
             break
@@ -441,6 +449,7 @@ async def _recheck(
     clock: Callable[[], datetime],
     result: ChannelCollectionResult,
     should_abort: Callable[[], bool] = lambda: False,
+    on_progress: Callable[[ChannelCollectionResult], None] = lambda result: None,
 ) -> None:
     """Re-request stored messages by ID: engagement snapshots, edits, deletions."""
     if config.full_recheck:
@@ -501,6 +510,7 @@ async def _recheck(
                     db, channel_id, missing, run_id=run_id, observed_at=observed_at
                 )
             )
+        on_progress(result)
 
 
 async def _download_media(

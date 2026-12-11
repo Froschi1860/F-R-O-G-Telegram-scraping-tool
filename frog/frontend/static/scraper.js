@@ -197,7 +197,10 @@ const handleStartMonitor = async e => {
   deactivateBtn("btn-start-monitor", "Starting...")
   const res = await apiPost("/scraper/monitor", { refs: scrapeMultiRefs, interval_minutes: interval })
   activateBtn("btn-start-monitor", handleStartMonitor, "Start monitoring")
-  if (res.status === 201) return showMonitorStatus(res)
+  if (res.status === 201) {
+    window.frogRefreshJobBanner?.()
+    return showMonitorStatus(res)
+  }
   field.innerHTML = res.message || "Unknown error."
 }
 

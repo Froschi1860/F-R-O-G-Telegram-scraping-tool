@@ -86,8 +86,10 @@ def start_scrape_job(
             project_pseudonymizer.account(cred.phone()) for cred in ready_credentials
         ],
     )
+    scrape_handler.progress.start(run_id, len(refs), mode)
     if len(ready_credentials) == 0:
         finish_run(sqlite_db, run_id, status="failed")
+        scrape_handler.progress.finish("failed")
         scrape_handler.reset_queue()
         return 404, {"message": "No scrapers available."}
     scrape_handler.set_run_id(run_id)
@@ -113,6 +115,7 @@ def finish_run_if_last_worker(scrape_handler: ScrapeHandler, phone: str) -> None
     else:
         status = "completed_with_errors"
     finish_run(sqlite_db, run_id, status=status)
+    scrape_handler.progress.finish(status)
     scrape_handler.notify_job_finished(aborted=status == "aborted")
 
 
@@ -168,6 +171,8 @@ async def scrape_multiple_channels(
             await disconnect_client(credentials.as_dict(), client, client_handler)
             break
         if channel_id == -1:
+            scrape_handler.progress.channel_started(phone, 0)
+            scrape_handler.progress.channel_finished(phone, "not_found")
             if not scrape_handler.user_queue_reset():
                 scrape_handler.scraper_queue().task_done()
             continue
@@ -214,6 +219,8 @@ async def scrape_single_channel(
         return False
     failed = False
     aborted = False
+    stats = None
+    scrape_handler.progress.channel_started(phone, channel_id)
     try:
         result = await collect_channel(
             db=sqlite_db,
@@ -223,7 +230,11 @@ async def scrape_single_channel(
             account_key=project_pseudonymizer.account(phone),
             config=config,
             should_abort=lambda: scrape_handler.abort_scraper(phone),
+            on_progress=lambda r: scrape_handler.progress.channel_update(
+                phone, r.stats
+            ),
         )
+        stats = result.stats
         aborted = result.aborted
         if result.skipped:
             write_error_log(
@@ -262,6 +273,8 @@ async def scrape_single_channel(
         # Abort requests are consumed here, whatever stage they hit.
         aborted = aborted or scrape_handler.abort_scraper(phone)
         scrape_handler.reset_abort_scraper(phone)
+        outcome = "aborted" if aborted else "failed" if failed else "completed"
+        scrape_handler.progress.channel_finished(phone, outcome, stats)
         if own_run:
             status = "completed_with_errors" if failed else "completed"
             finish_run(sqlite_db, run_id, status="aborted" if aborted else status)

@@ -280,7 +280,7 @@ GUI_1B_SCRIPT = textwrap.dedent("""
     result = {}
     page = client.get("/scraper/").get_data(as_text=True)
     result["scraper_page"] = all(token in page for token in (
-        "Measurement settings", "Start monitoring", "legal caution"))
+        "Measurement settings", "Start monitoring", "legal caution", "job-banner", "jobBanner.js"))
     result["cfg_default"] = client.get("/scraper/measurement-config").get_json()
     bad = client.put("/scraper/measurement-config", json={"recheck_hours": [-1]})
     result["cfg_bad"] = bad.status_code
@@ -432,6 +432,7 @@ ABORT_SCRIPT = textwrap.dedent("""
         handler = ScrapeHandler([PHONE])
         handler.create_scraper_queue(refs)
         handler.set_run_id(start_run(sqlite_db, run_type="scrape", config={}, seeds=refs))
+        handler.progress.start(handler.run_id(), len(refs), "manual")
         return handler
 
     def run_status(run_id):
@@ -455,6 +456,9 @@ ABORT_SCRIPT = textwrap.dedent("""
     result["queue_empty"] = handler.scraper_queue().empty()
     result["abort_flag_reset"] = handler.abort_scraper(PHONE)
     result["run_status"] = run_status(run_id)
+    snap = handler.progress.snapshot()
+    result["progress_abort"] = [snap["status"], snap["channels_not_found"] == len(resolved),
+                                snap["total_channels"], snap["finished_at"] is not None]
 
     # 2) Telegram client cannot start: v1.0 hung forever on queue.join().
     async def no_client(credentials, handler):
@@ -469,6 +473,36 @@ ABORT_SCRIPT = textwrap.dedent("""
     result["no_client_finished"] = not worker.is_alive()
     result["no_client_active"] = handler.any_active_scraper()
     result["no_client_run"] = run_status(run_id)
+    result["progress_no_client"] = handler.progress.snapshot()["status"]
+
+    # 3) Normal job: live counters during the run and totals afterwards.
+    from tests.fakes import make_message
+    channel = FakeChannel(1001)
+    for message_id in range(1, 251):
+        channel.add(make_message(message_id, text=f"post {message_id}"))
+    working_client = FakeTelegramClient(channel)
+    async def working(credentials, handler):
+        return working_client
+    async def found(client, ref):
+        return 1001
+    util.start_client = working
+    util.map_ref_to_id = found
+    handler = new_job(["@demo"])
+    seen = []
+    original_update = handler.progress.channel_update
+    def spy(worker, stats):
+        original_update(worker, stats)
+        seen.append(handler.progress.snapshot()["totals"]["new"])
+    handler.progress.channel_update = spy
+    asyncio.run(util.scrape_multiple_channels(handler, ClientHandlerStub(), CredentialStub()))
+    snap = handler.progress.snapshot()
+    result["live_counts"] = seen
+    result["final"] = [snap["status"], snap["channels_completed"], snap["totals"]["new"],
+                       snap["channels_done"], snap["live"]]
+    from frog.backend.core.globals import scrape_handler as global_handler
+    global_handler.progress = handler.progress
+    route = app.test_client().get("/scraper/progress").get_json()
+    result["route"] = [route["active"], route["job"]["totals"]["new"], route["job"]["status"]]
     result["logged"] = any(e.get("error_type") == "ClientUnavailable"
                            or "ClientUnavailable" in json.dumps(e) for e in query_error_log())
     print(json.dumps(result))
@@ -498,3 +532,9 @@ def test_abort_stops_worker_and_missing_client_does_not_hang(tmp_path: Path) -> 
     assert result["no_client_active"] is False
     assert result["no_client_run"] == "completed_with_errors"
     assert result["logged"] is True
+    assert result["progress_abort"] == ["aborted", True, 500, True]
+    assert result["progress_no_client"] == "completed_with_errors"
+    # Default batch size 100: the counter grows while the channel is running.
+    assert result["live_counts"][:3] == [100, 200, 250]
+    assert result["final"] == ["completed", 1, 250, 1, []]
+    assert result["route"] == [False, 250, "completed"]
