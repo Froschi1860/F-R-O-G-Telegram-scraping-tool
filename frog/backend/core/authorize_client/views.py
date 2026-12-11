@@ -27,17 +27,15 @@ def authorize_client_route_root(client_handler=client_handler):
         ).start()
 
     if request.method == "POST":
-        code = request.json.get("verification_code")
         phone = request.json.get("phone")
         if phone == None:
             return make_response({"message": "No phone number given."}, 400)
-        try:
-            code = int(code)
-            if code < 0:
-                raise ValueError
-        except ValueError:
+        # Keep the code as a string: Telegram codes may start with 0 ("04712"),
+        # converting to int would drop the leading zero and invalidate the code.
+        code = "".join(str(request.json.get("verification_code", "")).split())
+        if not code.isdigit():
             return make_response(
-                {"message": "Verification code must be a positive integer."}, 400
+                {"message": "Verification code must consist of digits only."}, 400
             )
         client_handler.set_verification_code(code)
         client_handler.verification_code_entered().set()

@@ -2,12 +2,13 @@ import { apiGet, apiPost } from "./api.js"
 import { activateBtn, deactivateBtn } from "./util.js"
 
 const handleSubmitVerCodeBtnClick = async e => {
-  let verCode = document.getElementById("verification-code").value
+  // Keep the code as text: Telegram codes may start with 0
+  let verCode = document.getElementById("verification-code").value.replace(/\s/g, "")
   let phone = document.getElementById("phone").value.replace(" ", "+")
   console.log(phone);
   let responseField = document.getElementById("response")
   responseField.innerHTML = ""
-  if (!verCode || isNaN(verCode) || Number(verCode) < 0) return responseField.innerHTML = "The code must be a positive integer."
+  if (!/^[0-9]+$/.test(verCode)) return responseField.innerHTML = "The code must consist of digits only."
   deactivateBtn("send-verification-code-btn", "Checking code...")
   let res = await apiPost("/authorize-client", { "verification_code": verCode, "phone": phone })
   activateBtn("send-verification-code-btn", e => window.location = "/home", "Back to start")

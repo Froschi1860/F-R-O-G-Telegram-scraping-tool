@@ -343,3 +343,41 @@ def test_gui_monitoring_and_measurement_settings(tmp_path: Path) -> None:
     assert "reconstructed_messages" in result["dataset_rows"]
     assert "quality_channels" in result["dataset_rows"]
     assert result["data_page"] is True
+
+
+CODE_SCRIPT = textwrap.dedent("""
+    import json, sys, types
+    sys.executable = sys.argv[1]
+    webview = types.ModuleType("webview")
+    webview.token = "test-token"
+    webview.create_window = lambda *args, **kwargs: object()
+    sys.modules["webview"] = webview
+
+    from frog.backend.core import app
+    from frog.backend.core.globals import client_handler
+
+    client = app.test_client()
+    client.get("/")
+    client_handler.verification_code_neccesary().set()  # let the request return
+    ok = client.post("/authorize-client/", json={"verification_code": "04712",
+                                                 "phone": "+491701234567"})
+    stored = client_handler.verification_code()
+    bad = client.post("/authorize-client/", json={"verification_code": "12a45",
+                                                  "phone": "+491701234567"})
+    print(json.dumps({"stored": stored, "ok": ok.status_code, "bad": bad.status_code}))
+    """)
+
+
+def test_login_code_keeps_leading_zero(tmp_path: Path) -> None:
+    completed = subprocess.run(
+        [sys.executable, "-c", CODE_SCRIPT, str(tmp_path / "python")],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    result = json.loads(completed.stdout.strip().splitlines()[-1])
+    assert result["stored"] == "04712", "leading zero of the Telegram code must survive"
+    assert result["bad"] == 400
