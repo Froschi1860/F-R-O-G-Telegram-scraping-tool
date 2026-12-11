@@ -32,10 +32,10 @@ from frog.collection.pseudonymize import Pseudonymizer
 from frog.collection.timeutil import utc_now
 from frog.storage import channels as channel_store
 from frog.storage.database import Database
-from frog.storage.dataset_export import export_dataset
+from frog.storage.dataset_export import ExportOptionsError, export_dataset
 from frog.storage.legacy_tinydb import import_legacy_tinydb
 from frog.storage.messages import DEFAULT_RECHECK_HOURS
-from frog.storage.privacy import KEY_MODES, ExportPrivacy
+from frog.storage.privacy import KEY_MODES, ExportPrivacy, ExportPrivacyError
 from frog.storage.quality import channel_quality
 from frog.storage.runs import methods_summary
 
@@ -170,6 +170,7 @@ def _export(args: argparse.Namespace) -> int:
             privacy,
             include_reconstructions=args.include_reconstructions,
             redact_deleted=args.redact_deleted,
+            parquet=args.parquet,
         )
     finally:
         db.close()
@@ -286,6 +287,9 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--key", type=Path, default=Path("pseudonymization.key"))
     export.add_argument("--include-reconstructions", action="store_true")
     export.add_argument("--redact-deleted", action="store_true")
+    export.add_argument(
+        "--parquet", action="store_true", help="also write typed Parquet files"
+    )
     export.set_defaults(handler=_export)
 
     quality = sub.add_parser("quality", help="data-quality indicators per channel")
@@ -307,5 +311,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    result: int = args.handler(args)
+    try:
+        result: int = args.handler(args)
+    except (ExportOptionsError, ExportPrivacyError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     return result

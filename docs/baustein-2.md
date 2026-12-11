@@ -126,3 +126,54 @@ Funktionen samt Grenzen, wenn sie im Lauf aktiv waren.
 * `scrape_run_channels`: `comments_new`, `comment_threads`, `comments_rechecked`,
   `comments_deleted`, `channel_snapshot`, `skipped_steps_json`
 * Export: `comments.csv`, `comment_threads.csv`, `channel_snapshots.csv`
+
+## 6. Data View: Nachrichten durchsuchen (Patch 0010)
+
+Die Data View hat oben einen neuen Bereich **Browse and search messages**. Er
+ersetzt die alte Liste „Show messages“, die bei großen Kanälen alle Nachrichten
+auf einmal geladen hat.
+
+* **Filter:** Kanal oder Gruppe (Diskussionsgruppen sind mit „(comments)“
+  markiert), Zeitraum (UTC-Tage), Zustand (gelöscht/abgelaufen, bearbeitet, mit
+  Medien, weitergeleitet, nur Kommentare).
+* **Volltextsuche** über den FTS5-Index: mehrere Wörter = alle müssen vorkommen;
+  `"phrase in anführungszeichen"`; `impf*` für Präfixe; `OR` und `NOT` in
+  Großbuchstaben. Groß-/Kleinschreibung und Akzente werden ignoriert. Treffer
+  werden im Text markiert. Satzzeichen erzeugen keine Syntaxfehler.
+* **Sortierung:** neueste/älteste, meiste Views, Weiterleitungen oder Reaktionen
+  (jeweils letzter gespeicherter Snapshot), beste Übereinstimmung.
+* **Seitenweise:** 25 bis 200 Zeilen pro Seite; die Datenbank liefert nur die
+  aktuelle Seite, auch bei Millionen Nachrichten.
+* **Details** pro Nachricht: Volltext, Engagement-Verlauf als kleine Grafik
+  (Views nach Stunden seit Veröffentlichung) und Tabelle, alle Versionen,
+  Ereignisse, Weiterleitungsursprung, Links, Medien, Kommentar-Thread bzw. der
+  Post, zu dem ein Kommentar gehört.
+* Über der Tabelle stehen Kennzahlen des gewählten Kanals (Nachrichten,
+  gelöschte, Abonnent:innen laut letztem Snapshot, Zeitraum, letzter Abruf).
+
+## 7. Export als Parquet und Ladeskripte für R und Python
+
+Beim Forschungsdatensatz-Export gibt es die Option **Also write Parquet
+files**. Dann liegt jede Tabelle zusätzlich als `.parquet` vor: komprimiert und
+mit festen Spaltentypen (ganze Zahlen, Dezimalzahlen, Zeitstempel in UTC).
+Die Typen werden aus den tatsächlich gespeicherten Werten der ganzen Tabelle
+bestimmt, nicht geraten. In pseudonymisierten Exporten sind Nutzer-ID-Spalten
+Text (Pseudonyme; Kanal-IDs stehen dort als Zahl in Textform).
+
+Jeder Export enthält außerdem `load_frog.R` und `load_frog.py`:
+
+```r
+setwd("Pfad/zum/frog_dataset_…")
+source("load_frog.R")        # liest Parquet (Paket arrow) oder CSV (readr)
+nrow(frog$messages)
+```
+
+```python
+from load_frog import load_frog
+frog = load_frog("Pfad/zum/frog_dataset_…")
+frog["messages"].head()
+```
+
+Parquet braucht das Python-Paket `pyarrow` (in `requirements.txt` enthalten;
+die .exe wird dadurch etwa 80 MB größer). Fehlt es, ist die Option in der GUI
+ausgegraut; CSV funktioniert immer. CLI: `python -m frog export … --parquet`.

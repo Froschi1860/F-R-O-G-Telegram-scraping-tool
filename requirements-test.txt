@@ -1,5 +1,8 @@
 # Minimal dependencies for the automated tests (no GUI stack needed).
 telethon==1.46.0
 tzdata
+# Parquet export and the Python loader written into every export
+pyarrow>=21
+pandas
 pytest>=8
 mypy>=1.10

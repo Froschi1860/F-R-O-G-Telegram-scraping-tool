@@ -3,6 +3,7 @@
 <main>
   <h2>Data view</h2>
   <article class="flex-row">
+    {% include 'browse.html' %}
     <section id="export-privacy-section" class="flex-column content-container-wide">
       <h3>Pseudonymisation of exports</h3>
       <section class="content-card">
@@ -56,6 +57,11 @@
           <input type="checkbox" id="export-redact-deleted">
           <label for="export-redact-deleted">Redact content of messages deleted or expired after collection</label>
         </div>
+        <div>
+          <input type="checkbox" id="export-parquet" {% if not parquet_available %}disabled{% endif %}>
+          <label for="export-parquet">Also write Parquet files (typed, compressed; fast in R and Python){% if not parquet_available %} – needs the package pyarrow{% endif %}</label>
+        </div>
+        <p>Every export contains <code>load_frog.R</code> and <code>load_frog.py</code> to load all tables with one command.</p>
         <details>
           <summary>Deleted messages: what do these options do?</summary>
           {% for section in deletion_sections %}
@@ -105,7 +111,7 @@
       {% include 'meta-lookup.html' %}
     </section>
     <section class="flex-column content-container-wide">
-      <h3>Export, delete or show single channel</h3>
+      <h3>Export or delete single channel</h3>
       <section class="content-card">
         <div class="clearfix">
           <label for="inp-channel-id-msgs">Choose a channel</label>
@@ -117,7 +123,6 @@
           <button id="btn-delete-channel">Delete messages or channel</button>
           <p id="export-msgs-info"></p>
         </div>
-        {% include 'channel-msgs.html' %}
       </section>
     </section>
   </article>
@@ -130,5 +135,6 @@
   </div>
   <script type="module" src="{{ url_for('static', filename='exportPrivacy.js') }}"></script>
   <script type="module" src="{{ url_for('static', filename='dataView.js') }}"></script>
+  <script type="module" src="{{ url_for('static', filename='channelMsgs.js') }}"></script>
 </main>
 {% endblock %}

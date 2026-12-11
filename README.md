@@ -43,6 +43,8 @@
 11. Comments from linked discussion groups (opt-in): incremental per thread, commenters' profiles, re-checks for edits and deletions, linked to the channel post (see [docs/baustein-2.md](docs/baustein-2.md))
 12. Channel time series on every run: subscribers, online count, linked discussion group, reaction settings, slow mode, description
 13. Live progress banner (messages, comments, channels, errors, elapsed time) and an "Abort scraper" that stops the whole job
+14. Data View: paginated message browser with full-text search (phrases, prefixes, OR/NOT), filters (channel, dates, deleted, edited, media, forwarded, comments), sorting by engagement and a details view with engagement curve, versions and events
+15. Parquet export with typed columns and ready-made loaders for R (`load_frog.R`) and Python (`load_frog.py`) in every export
 
 #### Ideas for future
 1. Add customization options for outputs (placeholders in .csv files, timezones for message timestamps)

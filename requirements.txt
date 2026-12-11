@@ -4,6 +4,8 @@
 telethon==1.46.0
 # IANA time zone database for zoneinfo (required on Windows)
 tzdata
+# Typed Parquet export (optional at runtime; CSV export works without it)
+pyarrow>=21
 pywebview
 flask
 flask[async]

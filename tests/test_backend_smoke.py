@@ -315,6 +315,13 @@ GUI_1B_SCRIPT = textwrap.dedent("""
     result["dataset_rows"] = sorted(dataset.get_json()["rows"])
     data_page = client.get("/data/").get_data(as_text=True)
     result["data_page"] = "digital zombies" in data_page
+    result["browse_page"] = all(t in data_page for t in ("browse.js", "channelMsgs.js", "export-parquet"))
+    found = client.get("/data/browse?q=first&channel_id=1001").get_json()
+    result["browse"] = [found["total"], found["rows"][0]["message_id"]]
+    result["browse_bad"] = client.get("/data/browse?sort=nope").status_code
+    result["detail"] = client.get("/data/message?channel_id=1001&message_id=1").get_json()["message"]["text"]
+    result["detail_missing"] = client.get("/data/message?channel_id=1001&message_id=999").status_code
+    result["overview"] = [c["channel_id"] for c in client.get("/data/channels-overview").get_json()["channels"]]
     print(json.dumps(result))
     """)
 
@@ -339,6 +346,12 @@ def test_gui_monitoring_and_measurement_settings(tmp_path: Path) -> None:
     assert result["cfg_default"]["collect_comments"] is False
     assert result["cfg_default"]["collect_channel_stats"] is True
     assert result["cfg_bad_comments"] == 400
+    assert result["browse_page"] is True
+    assert result["browse"] == [1, 1]
+    assert result["browse_bad"] == 400
+    assert result["detail"] == "first"
+    assert result["detail_missing"] == 404
+    assert result["overview"] == [1001]
     assert (
         result["cfg_saved"]["collect_comments"],
         result["cfg_saved"]["comments_max_posts"],

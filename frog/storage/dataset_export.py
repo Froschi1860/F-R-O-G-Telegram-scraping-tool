@@ -30,6 +30,7 @@ from frog.storage.privacy import (
     explanation_markdown,
     sections_markdown,
 )
+from frog.storage import parquet_export
 from frog.storage.quality import channel_quality
 from frog.storage.runs import environment_info
 
@@ -45,6 +46,7 @@ class ExportOptions:
     privacy: ExportPrivacy
     include_reconstructions: bool = False
     redact_deleted: bool = False
+    parquet: bool = False
 
     def __post_init__(self) -> None:
         if self.include_reconstructions and self.redact_deleted:
@@ -52,12 +54,30 @@ class ExportOptions:
                 "reconstructed messages cannot be exported while the content of "
                 "deleted messages is redacted"
             )
+        if self.parquet and not parquet_export.available():
+            raise ExportOptionsError(
+                "Parquet export needs the Python package pyarrow "
+                "(pip install pyarrow); CSV export works without it"
+            )
 
     def manifest(self) -> dict[str, Any]:
         return {
             "include_reconstructions": self.include_reconstructions,
             "redact_deleted_content": self.redact_deleted,
         }
+
+
+# Columns holding user IDs: text (pseudonyms) in pseudonymised exports.
+PSEUDONYM_COLUMNS = frozenset(
+    {
+        "sender_peer_id",
+        "reply_to_peer_id",
+        "from_peer_id",
+        "saved_from_peer_id",
+        "user_id",
+        "peer_id",
+    }
+)
 
 
 Transform = Callable[[Row, ExportOptions], Row]
@@ -343,6 +363,26 @@ def _target_folder(
     return candidate
 
 
+def _tee(row: Row, writer: parquet_export.ParquetTableWriter | None) -> Row:
+    if writer is not None:
+        writer.write(row)
+    return row
+
+
+def _table_entry(
+    name: str, rows: int, columns: list[str], description: str, parquet: bool
+) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "file": f"{name}.csv",
+        "rows": rows,
+        "columns": columns,
+        "description": description,
+    }
+    if parquet:
+        entry["parquet_file"] = f"{name}.parquet"
+    return entry
+
+
 def _write_csv(path: Path, columns: list[str], rows: Any) -> int:
     count = 0
     with path.open("w", encoding="utf-8", newline="") as handle:
@@ -368,6 +408,14 @@ def _readme(manifest: dict[str, Any]) -> str:
         f"Privacy status: {status}",
         "",
         "CSV: UTF-8, comma separated, header row; an empty field means missing (NULL).",
+        (
+            "Parquet: every table also as typed `.parquet` file (integers, decimals, "
+            "UTC timestamps); pseudonymised ID columns are text."
+            if manifest["parquet"]
+            else "Parquet: not included in this export."
+        ),
+        'Load everything in R with `source("load_frog.R")` or in Python with '
+        "`from load_frog import load_frog`.",
         "All timestamps are UTC (`YYYY-MM-DDTHH:MM:SS.ffffffZ`). Engagement snapshots "
         "with `timing_quality = legacy_upper_bound` stem from FROG v1.0 and have "
         "approximate observation times.",
@@ -409,10 +457,16 @@ def export_dataset(
     *,
     include_reconstructions: bool = False,
     redact_deleted: bool = False,
+    parquet: bool = False,
     clock: Callable[[], datetime] = utc_now,
 ) -> DatasetExportReport:
-    """Write all research tables of ``db`` into a new folder below ``output_root``."""
-    options = ExportOptions(privacy, include_reconstructions, redact_deleted)
+    """Write all research tables of ``db`` into a new folder below ``output_root``.
+
+    CSV is always written; with ``parquet=True`` every table is also written
+    as typed Parquet file. ``load_frog.R`` and ``load_frog.py`` are added.
+    """
+    options = ExportOptions(privacy, include_reconstructions, redact_deleted, parquet)
+    forced_text = PSEUDONYM_COLUMNS if privacy.enabled else frozenset()
     root = Path(output_root)
     if not root.is_dir():
         raise FileNotFoundError(f"output directory {root} does not exist")
@@ -429,37 +483,50 @@ def export_dataset(
                 continue
             cursor = conn.execute(spec.query)
             columns = [description[0] for description in cursor.description]
+            writer = None
+            if parquet:
+                kinds = parquet_export.column_kinds(conn, spec.query, columns)
+                writer = parquet_export.ParquetTableWriter(
+                    folder / f"{spec.name}.parquet", columns, kinds, forced_text
+                )
             count = _write_csv(
                 folder / f"{spec.name}.csv",
                 columns,
                 (
-                    spec.transform(dict(zip(columns, record)), options)
+                    _tee(spec.transform(dict(zip(columns, record)), options), writer)
                     for record in cursor
                 ),
             )
+            if writer is not None:
+                writer.close()
             row_counts[spec.name] = count
             tables.append(
-                {
-                    "file": f"{spec.name}.csv",
-                    "rows": count,
-                    "columns": columns,
-                    "description": spec.description,
-                }
+                _table_entry(spec.name, count, columns, spec.description, parquet)
             )
         quality = [q.as_row() for q in channel_quality(db)]
         quality_columns = list(quality[0]) if quality else ["channel_id"]
         row_counts["quality_channels"] = _write_csv(
             folder / "quality_channels.csv", quality_columns, quality
         )
+        if parquet:
+            writer = parquet_export.ParquetTableWriter(
+                folder / "quality_channels.parquet",
+                quality_columns,
+                parquet_export.kinds_from_rows(quality_columns, quality),
+            )
+            for row in quality:
+                writer.write(row)
+            writer.close()
         tables.append(
-            {
-                "file": "quality_channels.csv",
-                "rows": row_counts["quality_channels"],
-                "columns": quality_columns,
-                "description": "Per channel: ID coverage, never-observed IDs, deletions "
+            _table_entry(
+                "quality_channels",
+                row_counts["quality_channels"],
+                quality_columns,
+                "Per channel: ID coverage, never-observed IDs, deletions "
                 "and expiries after observation, collection lag, reconstructable "
                 "messages.",
-            }
+                parquet,
+            )
         )
     finally:
         conn.execute("COMMIT")
@@ -471,6 +538,7 @@ def export_dataset(
         "git_commit": env["git_commit"],
         "timezone": "UTC",
         "csv": {"encoding": "utf-8", "delimiter": ",", "null": ""},
+        "parquet": parquet,
         "privacy": privacy.manifest(),
         "deletions": options.manifest(),
         "tables": tables,
@@ -479,4 +547,6 @@ def export_dataset(
         json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
     )
     (folder / "README.md").write_text(_readme(manifest), encoding="utf-8")
+    (folder / "load_frog.R").write_text(parquet_export.LOADER_R, encoding="utf-8")
+    (folder / "load_frog.py").write_text(parquet_export.LOADER_PY, encoding="utf-8")
     return DatasetExportReport(path=folder, row_counts=row_counts, manifest=manifest)
