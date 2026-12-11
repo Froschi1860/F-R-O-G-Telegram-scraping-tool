@@ -36,7 +36,15 @@ from frog.storage.dataset_export import ExportOptionsError, export_dataset
 from frog.storage.legacy_tinydb import import_legacy_tinydb
 from frog.storage.messages import DEFAULT_RECHECK_HOURS
 from frog.storage.privacy import KEY_MODES, ExportPrivacy, ExportPrivacyError
+from frog.storage.dmp import StoragePaths, data_management_report, write_report
 from frog.storage.quality import channel_quality
+from frog.storage.retention import (
+    ACTIONS,
+    RetentionAction,
+    RetentionError,
+    resolve_user,
+    run_retention,
+)
 from frog.storage.runs import methods_summary
 
 
@@ -222,6 +230,65 @@ def _import_legacy(args: argparse.Namespace) -> int:
     return 0
 
 
+def _dmp(args: argparse.Namespace) -> int:
+    db = Database(args.db)
+    try:
+        paths = StoragePaths(
+            database=Path(args.db),
+            media_dir=args.media_dir,
+            pseudonymization_key=args.key,
+        )
+        if args.out:
+            args.out.mkdir(parents=True, exist_ok=True)
+            print(f"Written to {write_report(db, paths, args.out)}")
+        else:
+            print(data_management_report(db, paths))
+    finally:
+        db.close()
+    return 0
+
+
+def _retention(args: argparse.Namespace) -> int:
+    db = Database(args.db)
+    try:
+        user_id = None
+        if args.action == "erase_user":
+            if not args.user:
+                print("error: erase_user needs --user", file=sys.stderr)
+                return 2
+            user_id = resolve_user(db, args.user)
+            if user_id is None:
+                print(f"error: no stored user matches {args.user!r}", file=sys.stderr)
+                return 2
+        action = RetentionAction(
+            kind=args.action,
+            older_than_days=args.days,
+            user_id=user_id,
+            note=args.note,
+        )
+        apply = args.apply
+        if apply and args.confirm != "DELETE":
+            print("error: add --confirm DELETE to apply", file=sys.stderr)
+            return 2
+        result = run_retention(
+            db,
+            action,
+            apply=apply,
+            media_dir=args.media_dir,
+            pseudonymizer=(
+                Pseudonymizer.load_or_create(args.key) if args.key.exists() else None
+            ),
+        )
+    finally:
+        db.close()
+    print("Applied:" if apply else "Preview (nothing changed; add --apply):")
+    for label, count in result.counts.items():
+        print(f"  {label}: {count}")
+    if result.files_deleted:
+        print(f"  files deleted: {result.files_deleted} ({result.bytes_freed} bytes)")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m frog", description=__doc__.split("\n")[0]
@@ -302,6 +369,34 @@ def build_parser() -> argparse.ArgumentParser:
     methods.add_argument("--run", required=True)
     methods.set_defaults(handler=_methods)
 
+    dmp = sub.add_parser(
+        "dmp", help="data management report (DMP / GDPR documentation)"
+    )
+    dmp.add_argument("--db", type=Path, required=True)
+    dmp.add_argument("--out", type=Path, help="folder; default: print")
+    dmp.add_argument("--media-dir", type=Path)
+    dmp.add_argument("--key", type=Path, default=Path("pseudonymization.key"))
+    dmp.set_defaults(handler=_dmp)
+
+    retention = sub.add_parser(
+        "retention", help="preview or apply a retention / erasure action"
+    )
+    retention.add_argument("--db", type=Path, required=True)
+    retention.add_argument("--action", choices=ACTIONS, required=True)
+    retention.add_argument("--days", type=int, default=0, help="older than N days")
+    retention.add_argument("--user", help="user ID or @username (erase_user)")
+    retention.add_argument("--note", help="note for the log")
+    retention.add_argument("--media-dir", type=Path)
+    retention.add_argument(
+        "--key",
+        type=Path,
+        default=Path("pseudonymization.key"),
+        help="project key; erase_user logs a pseudonym instead of the ID",
+    )
+    retention.add_argument("--apply", action="store_true")
+    retention.add_argument("--confirm", help="must be DELETE together with --apply")
+    retention.set_defaults(handler=_retention)
+
     legacy = sub.add_parser("import-legacy", help="import FROG v1.0 data")
     legacy.add_argument("source", type=Path)
     legacy.add_argument("--db", type=Path, required=True)
@@ -313,7 +408,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         result: int = args.handler(args)
-    except (ExportOptionsError, ExportPrivacyError) as exc:
+    except (ExportOptionsError, ExportPrivacyError, RetentionError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     return result

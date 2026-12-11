@@ -177,3 +177,74 @@ frog["messages"].head()
 Parquet braucht das Python-Paket `pyarrow` (in `requirements.txt` enthalten;
 die .exe wird dadurch etwa 80 MB größer). Fehlt es, ist die Option in der GUI
 ausgegraut; CSV funktioniert immer. CLI: `python -m frog export … --parquet`.
+
+## 8. Datenmanagement: Löschfristen, Betroffenenrechte, DMP (Patch 0011)
+
+Neue Seite **Data management** in der Navigation.
+
+### Was gespeichert ist
+
+Übersicht mit Größe von Datenbank und Medienordner, Zahl der Kanäle, Gruppen,
+Nachrichten, Kommentare, Nutzerprofile (davon mit Namen), gelöschter Nachrichten
+mit noch vorhandenem Inhalt und gelöschter Inhalte.
+
+### Bericht für DMP und DSGVO-Dokumentation
+
+„Preview report“ bzw. „Save report to output folder“ (CLI:
+`python -m frog dmp --db … [--out ordner]`) erzeugt einen Markdown-Bericht aus
+der Datenbank:
+
+1. Datenbeschreibung (Quellen, Umfang, Zeitraum, Läufe, Konten, Einstellungen)
+2. Dokumentation und Datenqualität (Provenienz, UTC, Vollständigkeit)
+3. Speicherung und Sicherheit (Pfade, Größen, was FROG technisch tut)
+4. Personenbezogene Daten (Zahl der Absender:innen, Kommentierenden, erwähnten
+   Nutzer:innen, Profile mit Namen/Telefonnummer; Hinweis auf Art. 9 DSGVO;
+   gelöschte Nachrichten, deren Inhalt noch gespeichert ist)
+5. Aufbewahrung und Löschung (alle durchgeführten Aktionen aus dem Protokoll)
+6. Weitergabe und Veröffentlichung (was die Pseudonymisierung abdeckt und was nicht)
+7. Verantwortlichkeiten
+8. Anhang: Tabelle aller Kanäle und Gruppen
+
+Was FROG nicht wissen kann (Zweck, Rechtsgrundlage, Löschfrist, Ethikvotum,
+Verantwortliche), ist als **To be completed by the research team** markiert. Die
+Gliederung folgt gängigen DMP-Vorlagen, sodass Text in Förder- oder
+Ethikformulare übernommen werden kann. Der Bericht ist keine Rechtsberatung.
+
+### Aufbewahrung und Löschung
+
+Nichts wird automatisch gelöscht. Jede Aktion hat eine Vorschau (nur Zahlen),
+wird erst nach Eingabe von `DELETE` ausgeführt und im Protokoll
+`data_management_log` festgehalten (Rechenschaftspflicht, Art. 5 Abs. 2 DSGVO).
+Danach wird die Datenbankdatei neu geschrieben (`VACUUM` mit `secure_delete`,
+WAL geleert), sodass gelöschte Inhalte auch in freien Seiten der Datei nicht
+mehr vorhanden sind. **Vorher eine Sicherung anlegen**, wenn die Daten noch
+gebraucht werden könnten.
+
+| Aktion | Wirkung | bleibt erhalten |
+|---|---|---|
+| Erase content of deleted messages (N Tage nach Löschung) | Text aller Versionen, Roh-JSON, Links, Erwähnungen, Hashtags, Mediendateien gelöschter Posts und Kommentare | Existenz, Zeitstempel, Engagement, Lösch-Ereignis; `content_erased_at` markiert die Löschung |
+| Remove raw Telegram JSON (älter als N Tage) | vollständige API-Antworten in Versionen, Profilen, Kanal-Snapshots | alle strukturierten Spalten; der v1.0-Export enthält dann nur ID und Text |
+| Minimise user profiles (zuletzt gesehen vor N Tagen) | Nutzernamen, Vor-/Nachnamen, Telefonnummern, Profilfoto-IDs von Nutzer:innen | IDs und Konto-Variablen; Bots behalten ihre öffentlichen Namen |
+| Delete downloaded media files (älter als N Tage) | Dateien im Medienordner | Metadaten und SHA-256 |
+| Erase one user (Betroffenenanfrage) | Texte, Absender-ID, Profil samt Versionen, Erwähnungen, Weiterleitungs- und Antwortbezüge, Medien, Roh-JSON mit der ID | im Protokoll nur ein Pseudonym der ID |
+
+Bei „Erase one user“ wird die ID im Roh-JSON nur als ganzer JSON-Wert gesucht
+(`"user_id":501`, `[501,…]`), nicht als Ziffernfolge in anderen Zahlen.
+Mediendateien werden nur gelöscht, wenn keine andere Nachricht dieselbe Datei
+nutzt. Weitergeleitete Kopien gelöschter Nachrichten in anderen Kanälen sind
+eigene Nachrichten und bleiben bestehen.
+
+CLI:
+
+```
+python -m frog retention --db frog.sqlite3 --action erase_deleted_content --days 30
+python -m frog retention --db frog.sqlite3 --action erase_user --user @name --apply --confirm DELETE
+```
+
+Ohne `--apply` wird nur die Vorschau ausgegeben.
+
+### Neue Tabellen und Spalten (Migration 6)
+
+* `messages.content_erased_at`
+* `message_media.download_status` kann `erased` sein
+* `data_management_log` (Aktion, Parameter ohne Klar-IDs, Zeitpunkt, betroffene Zeilen, Version, Notiz)

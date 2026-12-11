@@ -730,3 +730,46 @@ button {}
   max-width: 420px;
   height: auto;
 }
+
+/* Data management -------------------------------------------------------- */
+
+.dm-facts dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.2rem 1rem;
+  margin: 0;
+}
+
+.dm-facts dt {
+  font-weight: bold;
+}
+
+.dm-facts dd {
+  margin: 0;
+}
+
+.dm-report {
+  white-space: pre-wrap;
+  max-height: 60vh;
+  overflow: auto;
+  background: #f8f9f6;
+  padding: 0.75rem;
+  border-radius: 4px;
+  font-size: 0.85rem;
+}
+
+.dm-action {
+  margin-bottom: 1rem;
+}
+
+.dm-action label {
+  display: block;
+  margin: 0.25rem 0;
+}
+
+.dm-apply {
+  margin-top: 0.5rem;
+  padding: 0.5rem;
+  background: #fde2e2;
+  border-radius: 4px;
+}

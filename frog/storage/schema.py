@@ -640,10 +640,60 @@ JOIN messages AS m
  AND COALESCE(m.reply_to_top_id, m.reply_to_msg_id) = t.discussion_top_id;
 """
 
+# Baustein 2: retention / erasure (GDPR storage limitation, data subject
+# requests) and an accountability log of every such action.
+_DATA_MANAGEMENT = """
+ALTER TABLE messages ADD COLUMN content_erased_at TEXT;
+
+-- SQLite cannot alter CHECK constraints: rebuild message_media with 'erased'.
+CREATE TABLE message_media_v6 (
+    channel_id      INTEGER NOT NULL,
+    message_id      INTEGER NOT NULL,
+    category        TEXT NOT NULL,
+    tg_file_kind    TEXT NOT NULL CHECK (tg_file_kind IN ('photo', 'document')),
+    tg_file_id      INTEGER NOT NULL,
+    mime_type       TEXT,
+    size_bytes      INTEGER,
+    duration_s      REAL,
+    width           INTEGER,
+    height          INTEGER,
+    file_name       TEXT,
+    download_status TEXT NOT NULL DEFAULT 'not_requested'
+        CHECK (download_status IN ('not_requested', 'downloaded', 'skipped_type',
+                                   'skipped_size', 'failed', 'unavailable',
+                                   'erased')),
+    sha256          TEXT,
+    local_path      TEXT,
+    downloaded_at   TEXT,
+    error           TEXT,
+    PRIMARY KEY (channel_id, message_id),
+    FOREIGN KEY (channel_id, message_id)
+        REFERENCES messages (channel_id, message_id) ON DELETE CASCADE
+);
+INSERT INTO message_media_v6 SELECT * FROM message_media;
+DROP TABLE message_media;
+ALTER TABLE message_media_v6 RENAME TO message_media;
+CREATE INDEX idx_media_file ON message_media (tg_file_kind, tg_file_id);
+CREATE INDEX idx_media_sha ON message_media (sha256);
+
+-- Accountability (Art. 5(2) GDPR): what was deleted or minimised, when, how
+-- much. Parameters never contain user IDs in clear text (pseudonym instead).
+CREATE TABLE data_management_log (
+    action_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    action        TEXT NOT NULL,
+    parameters_json TEXT NOT NULL,
+    performed_at  TEXT NOT NULL,
+    affected_json TEXT NOT NULL,
+    tool_version  TEXT NOT NULL,
+    note          TEXT
+);
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline", _BASELINE),
     Migration(2, "fulltext_fts5", _FULLTEXT),
     Migration(3, "peer_profiles", _PROFILES),
     Migration(4, "ephemerality", _EPHEMERALITY),
     Migration(5, "comments_channel_snapshots", _COMMENTS),
+    Migration(6, "data_management", _DATA_MANAGEMENT),
 )

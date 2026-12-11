@@ -322,6 +322,19 @@ GUI_1B_SCRIPT = textwrap.dedent("""
     result["detail"] = client.get("/data/message?channel_id=1001&message_id=1").get_json()["message"]["text"]
     result["detail_missing"] = client.get("/data/message?channel_id=1001&message_id=999").status_code
     result["overview"] = [c["channel_id"] for c in client.get("/data/channels-overview").get_json()["channels"]]
+    dm_page = client.get("/data-management/").get_data(as_text=True)
+    result["dm_page"] = "dataManagement.js" in dm_page and "Data management" in dm_page
+    result["dm_overview"] = client.get("/data-management/overview").get_json()["facts"]["messages"]
+    result["dm_report"] = "# Data management report" in client.get("/data-management/report").get_json()["markdown"]
+    saved = client.post("/data-management/report", json={})
+    result["dm_saved"] = saved.status_code
+    action = {"action": "strip_raw_json", "older_than_days": 0}
+    result["dm_preview"] = client.post("/data-management/retention", json=action).get_json()["applied"]
+    result["dm_unconfirmed"] = client.post("/data-management/retention", json={**action, "apply": True}).status_code
+    done = client.post("/data-management/retention", json={**action, "apply": True, "confirmation": "DELETE"}).get_json()
+    result["dm_applied"] = [done["applied"], done["log_id"] is not None]
+    result["dm_bad_user"] = client.post("/data-management/retention", json={"action": "erase_user", "user": "@nobody"}).status_code
+    result["dm_log"] = len(client.get("/data-management/overview").get_json()["log"])
     print(json.dumps(result))
     """)
 
@@ -352,6 +365,15 @@ def test_gui_monitoring_and_measurement_settings(tmp_path: Path) -> None:
     assert result["detail"] == "first"
     assert result["detail_missing"] == 404
     assert result["overview"] == [1001]
+    assert result["dm_page"] is True
+    assert result["dm_overview"] >= 1
+    assert result["dm_report"] is True
+    assert result["dm_saved"] == 201
+    assert result["dm_preview"] is False
+    assert result["dm_unconfirmed"] == 400
+    assert result["dm_applied"] == [True, True]
+    assert result["dm_bad_user"] == 400
+    assert result["dm_log"] == 1
     assert (
         result["cfg_saved"]["collect_comments"],
         result["cfg_saved"]["comments_max_posts"],

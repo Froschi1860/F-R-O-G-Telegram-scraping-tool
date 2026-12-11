@@ -45,6 +45,7 @@
 13. Live progress banner (messages, comments, channels, errors, elapsed time) and an "Abort scraper" that stops the whole job
 14. Data View: paginated message browser with full-text search (phrases, prefixes, OR/NOT), filters (channel, dates, deleted, edited, media, forwarded, comments), sorting by engagement and a details view with engagement curve, versions and events
 15. Parquet export with typed columns and ready-made loaders for R (`load_frog.R`) and Python (`load_frog.py`) in every export
+16. Data management page: report for data management plans and GDPR documentation generated from the database, previewable and logged retention/erasure actions (erase content of deleted messages after N days, remove raw JSON, minimise user profiles, delete media files, erase one user for data subject requests), secure rewrite of the database file
 
 #### Ideas for future
 1. Add customization options for outputs (placeholders in .csv files, timezones for message timestamps)
