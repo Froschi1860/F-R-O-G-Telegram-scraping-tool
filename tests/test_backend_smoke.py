@@ -24,7 +24,7 @@ pytest.importorskip("tinydb_encrypted_jsonstorage")
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 SCRIPT = textwrap.dedent("""
-    import csv, json, sys, types
+    import csv, json, os, sys, types
     sys.executable = sys.argv[1]
     webview = types.ModuleType("webview")
     webview.token = "test-token"
@@ -49,7 +49,33 @@ SCRIPT = textwrap.dedent("""
         rows = list(csv.DictReader(handle))
     result["csv_ids"] = [row["id"] for row in rows]
     result["csv_has_frog_fields"] = "frog_first_seen_at" in rows[0]
-    result["user_id_leaked"] = any("987654321" in value for row in rows for value in row.values())
+    result["raw_id_in_plain_export"] = any(
+        "987654321" in value for row in rows for value in row.values())
+    page = client.get("/data/").get_data(as_text=True)
+    result["page_has_explanation"] = "What is NOT changed" in page and "export-pseudonymize" in page
+    pseudo = client.get(
+        "/data/export-msgs?channel_id=1001&filetype=csv&overwrite=true"
+        "&pseudonymize=true&key_mode=project").get_json()
+    result["pseudo_flags"] = [pseudo["pseudonymized"], pseudo["key_mode"]]
+    with open(pseudo["path"] + "/1001_pseudonymized.csv", encoding="utf-8") as handle:
+        content = handle.read()
+    result["raw_id_in_pseudo_export"] = "987654321" in content
+    result["notice_written"] = os.path.exists(pseudo["path"] + "/PSEUDONYMIZATION_NOTICE.md")
+    meta_export = client.get(
+        "/data/export-meta?channel_id=1001&overwrite=true&pseudonymize=true&key_mode=one_time")
+    result["meta_export"] = [meta_export.status_code, meta_export.get_json()["key_mode"]]
+    bad = client.get("/data/export-msgs?channel_id=1001&filetype=csv&pseudonymize=true&key_mode=x")
+    result["bad_key_mode"] = bad.status_code
+    multi = client.post("/data/export-multiple", json={
+        "channel_ids": [1001], "filetype": "json", "include_meta": True,
+        "pseudonymize": True, "key_mode": "one_time"})
+    result["multi"] = [multi.status_code, multi.get_json()["pseudonymized"]]
+    dataset = client.post("/data/export-dataset", json={"pseudonymize": True, "key_mode": "project"})
+    dataset_body = dataset.get_json()
+    result["dataset"] = [dataset.status_code, dataset_body["rows"]["messages"],
+                         dataset_body["path"].endswith("_pseudonymized")]
+    with open(os.path.join(dataset_body["path"], "messages.csv"), encoding="utf-8") as handle:
+        result["raw_id_in_dataset"] = "987654321" in handle.read()
     deleted = client.delete("/data/delete-channel", json={"channel_id": 1001, "include_meta": True})
     result["delete"] = deleted.get_json()
     result["runs"] = sqlite_db.connection().execute(
@@ -106,7 +132,16 @@ def test_backend_serves_migrated_data(tmp_path: Path) -> None:
     assert result["export_status"] == 200
     assert result["csv_ids"] == ["1", "2"]
     assert result["csv_has_frog_fields"] is True
-    assert result["user_id_leaked"] is False
+    assert result["raw_id_in_plain_export"] is True, "default: original identifiers"
+    assert result["page_has_explanation"] is True
+    assert result["pseudo_flags"] == [True, "project"]
+    assert result["raw_id_in_pseudo_export"] is False
+    assert result["notice_written"] is True
+    assert result["meta_export"] == [200, "one_time"]
+    assert result["bad_key_mode"] == 400
+    assert result["multi"] == [201, True]
+    assert result["dataset"] == [201, 2, True]
+    assert result["raw_id_in_dataset"] is False
     assert result["delete"] == {"msgs": True, "meta": True}
     assert result["runs"] == [["legacy_import", "completed"]]
     assert (storage / "pseudonymization.key").exists()
@@ -122,7 +157,7 @@ WORKER_SCRIPT = textwrap.dedent("""
     sys.modules["webview"] = webview
 
     from frog.backend.core import app  # noqa: F401  (initialises the backend)
-    from frog.backend.core.db import pseudonymizer, sqlite_db
+    from frog.backend.core.db import project_pseudonymizer, sqlite_db
     from frog.backend.core.interface_classes.ScrapeHandler import ScrapeHandler
     from frog.backend.core.scraper import util
     from frog.collection.collector import CollectionConfig
@@ -162,7 +197,6 @@ WORKER_SCRIPT = textwrap.dedent("""
         sqlite_db,
         run_type="scrape",
         config=CollectionConfig.from_legacy_cfg(handler.cfg()).to_json_dict(),
-        pseudonymization_fingerprint=pseudonymizer.fingerprint,
         seeds=["@demo"],
     )
     handler.set_run_id(run_id)
@@ -173,7 +207,7 @@ WORKER_SCRIPT = textwrap.dedent("""
                                  "WHERE run_id = ?", (run_id,)).fetchone()),
         "channel": list(conn.execute("SELECT status, new_messages, account_key "
                                      "FROM scrape_run_channels").fetchone()),
-        "expected_account": pseudonymizer.account("+491510000"),
+        "expected_account": project_pseudonymizer.account("+491510000"),
         "handler_run_id": handler.run_id(),
         "active": handler.any_active_scraper(),
         "messages": conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0],

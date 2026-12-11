@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -11,7 +10,6 @@ import pytest
 from telethon.tl import types
 
 from frog.collection.collector import CollectionConfig, collect_channel
-from frog.collection.pseudonymize import Pseudonymizer
 from frog.storage import compat
 from frog.storage.database import Database
 from frog.storage.legacy_tinydb import file_sha256, import_legacy_tinydb, main
@@ -101,15 +99,9 @@ def legacy_file(tmp_path: Path) -> Path:
     return path
 
 
-def _dump(db: Database) -> str:
-    return "\n".join(db.connection().iterdump())
-
-
-def test_import_counts_and_provenance(
-    db: Database, pseudonymizer: Pseudonymizer, legacy_file: Path
-) -> None:
+def test_import_counts_and_provenance(db: Database, legacy_file: Path) -> None:
     before = file_sha256(legacy_file)
-    report = import_legacy_tinydb(db, pseudonymizer, legacy_file)
+    report = import_legacy_tinydb(db, legacy_file)
     assert not report.already_imported
     assert (
         report.channels,
@@ -137,10 +129,10 @@ def test_import_counts_and_provenance(
     assert json.loads(run["config_json"])["source_sha256"] == before
 
 
-def test_imported_values_are_utc_pseudonymised_and_flagged(
-    db: Database, pseudonymizer: Pseudonymizer, legacy_file: Path
+def test_imported_values_are_utc_original_and_flagged(
+    db: Database, legacy_file: Path
 ) -> None:
-    import_legacy_tinydb(db, pseudonymizer, legacy_file)
+    import_legacy_tinydb(db, legacy_file)
     conn = db.connection()
     date_utc = conn.execute(
         "SELECT date_utc FROM messages WHERE channel_id = 1001 AND message_id = 1"
@@ -153,10 +145,15 @@ def test_imported_values_are_utc_pseudonymised_and_flagged(
     assert snapshot["source"] == "legacy_import"
     assert snapshot["scraped_at"] == "2026-03-02T09:00:00.000000Z"
     assert snapshot["views"] == 10
-    assert str(USER_ID) not in _dump(db)
-    assert conn.execute(
-        "SELECT sender_user_key FROM messages WHERE message_id = 2 AND channel_id = 1001"
-    ).fetchone()[0] == pseudonymizer.user(USER_ID)
+    row = conn.execute(
+        "SELECT sender_type, sender_peer_id FROM messages "
+        "WHERE message_id = 2 AND channel_id = 1001"
+    ).fetchone()
+    assert tuple(row) == ("user", USER_ID), "storage keeps original identifiers"
+    raw = conn.execute(
+        "SELECT raw_json FROM message_versions WHERE message_id = 2 AND channel_id = 1001"
+    ).fetchone()[0]
+    assert json.loads(raw)["from_id"]["user_id"] == USER_ID
     forward = conn.execute("SELECT * FROM message_forwards").fetchone()
     assert (forward["from_peer_id"], forward["orig_post_id"]) == (555, 77)
     assert (
@@ -171,19 +168,18 @@ def test_imported_values_are_utc_pseudonymised_and_flagged(
 
 
 def test_import_is_idempotent_even_for_copies(
-    db: Database, pseudonymizer: Pseudonymizer, legacy_file: Path, tmp_path: Path
+    db: Database, legacy_file: Path, tmp_path: Path
 ) -> None:
-    import_legacy_tinydb(db, pseudonymizer, legacy_file)
-    assert import_legacy_tinydb(db, pseudonymizer, legacy_file).already_imported
+    import_legacy_tinydb(db, legacy_file)
+    assert import_legacy_tinydb(db, legacy_file).already_imported
     copy = tmp_path / "copy.db"
     copy.write_bytes(legacy_file.read_bytes())
-    assert import_legacy_tinydb(db, pseudonymizer, copy).already_imported
+    assert import_legacy_tinydb(db, copy).already_imported
     assert db.connection().execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 4
 
 
 def test_failed_import_leaves_nothing_behind(
     db: Database,
-    pseudonymizer: Pseudonymizer,
     legacy_file: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -200,7 +196,7 @@ def test_failed_import_leaves_nothing_behind(
 
     monkeypatch.setattr(module, "record_observations", failing)
     with pytest.raises(RuntimeError):
-        import_legacy_tinydb(db, pseudonymizer, legacy_file)
+        import_legacy_tinydb(db, legacy_file)
     for table in (
         "messages",
         "channels",
@@ -212,13 +208,13 @@ def test_failed_import_leaves_nothing_behind(
             db.connection().execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
         )
     monkeypatch.setattr(module, "record_observations", original)
-    assert import_legacy_tinydb(db, pseudonymizer, legacy_file).messages == 4
+    assert import_legacy_tinydb(db, legacy_file).messages == 4
 
 
 def test_refetch_after_migration_is_not_an_edit(
-    db: Database, pseudonymizer: Pseudonymizer, legacy_file: Path
+    db: Database, legacy_file: Path
 ) -> None:
-    import_legacy_tinydb(db, pseudonymizer, legacy_file)
+    import_legacy_tinydb(db, legacy_file)
     channel = FakeChannel(1001)
     for message in _source_messages()[1001]:
         channel.add(message)
@@ -227,12 +223,10 @@ def test_refetch_after_migration_is_not_an_edit(
         db,
         run_type="scrape",
         config={},
-        pseudonymization_fingerprint=pseudonymizer.fingerprint,
     )
     result = asyncio.run(
         collect_channel(
             db=db,
-            pseudonymizer=pseudonymizer,
             client=FakeTelegramClient(channel),
             channel_id=1001,
             run_id=run_id,
@@ -246,10 +240,8 @@ def test_refetch_after_migration_is_not_an_edit(
     assert result.stats.edited == 0, "format change must not be mistaken for an edit"
 
 
-def test_compat_export_after_migration(
-    db: Database, pseudonymizer: Pseudonymizer, legacy_file: Path
-) -> None:
-    import_legacy_tinydb(db, pseudonymizer, legacy_file)
+def test_compat_export_after_migration(db: Database, legacy_file: Path) -> None:
+    import_legacy_tinydb(db, legacy_file)
     msgs = compat.query_msgs_as_list(db, 1001)
     assert msgs is not None and [m["id"] for m in msgs] == [1, 2, 3]
     assert msgs[0]["date"] == "2026-03-01T13:01:00+01:00"
@@ -258,7 +250,7 @@ def test_compat_export_after_migration(
     meta = compat.query_meta_data(db, 1001)
     assert meta is not None
     assert meta.refs() == ["@chan1001"]
-    assert meta.as_dict()["channel_users"] == [pseudonymizer.user(USER_ID)]
+    assert meta.as_dict()["channel_users"] == [USER_ID]
     assert compat.query_all_mappings_sorted_by_ref(db) == [
         {"channel_ref": "@chan1001", "channel_id": 1001},
         {"channel_ref": "Ärger-Kanal", "channel_id": 2002},
@@ -269,9 +261,7 @@ def test_cli(
     tmp_path: Path, legacy_file: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     target = tmp_path / "cli.sqlite3"
-    key = tmp_path / "cli.key"
-    assert main([str(legacy_file), str(target), str(key)]) == 0
+    assert main([str(legacy_file), str(target)]) == 0
     assert "Imported 4 messages" in capsys.readouterr().out
-    assert key.exists() and os.path.getsize(key) == 64
-    assert main([str(legacy_file), str(target), str(key)]) == 0
+    assert main([str(legacy_file), str(target)]) == 0
     assert "Already imported" in capsys.readouterr().out

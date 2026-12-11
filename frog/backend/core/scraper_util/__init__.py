@@ -3,7 +3,7 @@ import traceback
 from frog.backend.core.interface_classes.ErrorLog import write_error_log
 
 # Message retrieval moved to frog.collection.collector (Baustein 1): messages
-# are now normalised, pseudonymised and stored in UTC by the collector.
+# are now normalised and stored (original identifiers, UTC) by the collector.
 
 
 async def channel_exists(client: telethon.TelegramClient, channel_id: int) -> bool:

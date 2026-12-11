@@ -22,15 +22,35 @@ from frog.backend.core.io_util.export import (
 )
 from frog.backend.core.paths import output_dir
 from frog.backend.core.globals import scrape_handler
+from frog.backend.core.db import PSEUDONYMIZATION_KEY_PATH, sqlite_db
+from frog.storage.dataset_export import export_dataset
+from frog.storage.privacy import EXPLANATION, ExportPrivacy, ExportPrivacyError
 from . import data_view_route
 from .util import evaluate_string_as_bool
 import traceback
 
 
+def export_privacy_from(pseudonymize, key_mode) -> ExportPrivacy:
+    """Build the pseudonymisation settings of one export action."""
+    if pseudonymize not in (None, True, False):
+        raise ExportPrivacyError("pseudonymize must be a boolean")
+    return ExportPrivacy.from_options(
+        pseudonymize=bool(pseudonymize),
+        key_mode=key_mode,
+        project_key_path=PSEUDONYMIZATION_KEY_PATH,
+    )
+
+
+def privacy_info(privacy: ExportPrivacy) -> dict:
+    return {"pseudonymized": privacy.enabled, "key_mode": privacy.key_mode}
+
+
 @data_view_route.route("/")
 def data_view_route_root(scrape_handler=scrape_handler):
     return render_template(
-        "data-view.html", active_scrapers=scrape_handler.any_active_scraper()
+        "data-view.html",
+        active_scrapers=scrape_handler.any_active_scraper(),
+        privacy_sections=EXPLANATION,
     )
 
 
@@ -92,16 +112,25 @@ def data_view_route_export_msgs():
         "overwrite", default=False, type=evaluate_string_as_bool
     )
     try:
+        privacy = export_privacy_from(
+            request.args.get(
+                "pseudonymize", default=False, type=evaluate_string_as_bool
+            ),
+            request.args.get("key_mode"),
+        )
+    except ExportPrivacyError as e:
+        return make_response({"message": str(e)}, 400)
+    try:
         path = output_dir
         if filetype == "csv":
-            path = write_msgs_to_csv(output_dir, channel_id, overwrite)
+            path = write_msgs_to_csv(output_dir, channel_id, overwrite, privacy)
         if filetype == "json":
-            path = write_msgs_to_json(output_dir, channel_id, overwrite)
+            path = write_msgs_to_json(output_dir, channel_id, overwrite, privacy)
         if path == None:
             res = jsonify({"path": path})
             res.status_code = 300
             return res
-        return jsonify({"path": path})
+        return jsonify({"path": path, **privacy_info(privacy)})
     except FileNotFoundError:
         write_error_log("DirectoryNotFound", "Output directory does not exist.")
         return make_response({"message": "Output directory does not exist."}, 409)
@@ -126,17 +155,22 @@ def data_view_route_export_multiple():
         return make_response({"message": "No list of channel IDs provided."}, 400)
     if filetype != "csv" and filetype != "json":
         return make_response({"message": "Invalid filetype."}, 400)
+    try:
+        # One export action = one key (relevant for one-time keys).
+        privacy = export_privacy_from(body.get("pseudonymize"), body.get("key_mode"))
+    except ExportPrivacyError as e:
+        return make_response({"message": str(e)}, 400)
     written = []
     path = ""
     not_found = 0
     for channel_id in channel_ids:
         try:
             if filetype == "csv":
-                path = write_msgs_to_csv(output_dir, channel_id, True)
+                path = write_msgs_to_csv(output_dir, channel_id, True, privacy)
             if filetype == "json":
-                path = write_msgs_to_json(output_dir, channel_id, True)
+                path = write_msgs_to_json(output_dir, channel_id, True, privacy)
             if include_meta:
-                path = write_meta_to_json(output_dir, channel_id, True)
+                path = write_meta_to_json(output_dir, channel_id, True, privacy)
             written.append(channel_id)
         except FileNotFoundError:
             write_error_log("DirectoryNotFound", "Output directory does not exist.")
@@ -154,7 +188,14 @@ def data_view_route_export_multiple():
             return make_response(body, 500)
     if len(written) == 0:
         return make_response({"messsage": "No channels exported."}, 200)
-    body = jsonify({"written": written, "path": path, "not_found": not_found})
+    body = jsonify(
+        {
+            "written": written,
+            "path": path,
+            "not_found": not_found,
+            **privacy_info(privacy),
+        }
+    )
     return make_response(body, 201)
 
 
@@ -167,12 +208,21 @@ def data_view_route_export_meta():
         "overwrite", default=False, type=evaluate_string_as_bool
     )
     try:
-        path = write_meta_to_json(output_dir, channel_id, overwrite)
+        privacy = export_privacy_from(
+            request.args.get(
+                "pseudonymize", default=False, type=evaluate_string_as_bool
+            ),
+            request.args.get("key_mode"),
+        )
+    except ExportPrivacyError as e:
+        return make_response({"message": str(e)}, 400)
+    try:
+        path = write_meta_to_json(output_dir, channel_id, overwrite, privacy)
         if path == None:
             res = jsonify({"path": path})
             res.status_code = 300
             return res
-        return jsonify({"path": path})
+        return jsonify({"path": path, **privacy_info(privacy)})
     except FileNotFoundError:
         write_error_log("DirectoryNotFound", "Output directory does not exist.")
         return make_response({"message": "Output directory does not exist."}, 409)
@@ -230,3 +280,29 @@ def data_view_route_delete_name_id_maps():
             {"message": f"Successfully deleted mappings for ID {channel_id}"}, 200
         )
     return make_response({"message": f"No mappings found for ID {channel_id}"}, 404)
+
+
+@data_view_route.route("/export-dataset", methods=["POST"])
+def data_view_route_export_dataset():
+    """Export all research tables (CSV + manifest + README) into a new folder."""
+    body = request.json or {}
+    try:
+        privacy = export_privacy_from(body.get("pseudonymize"), body.get("key_mode"))
+    except ExportPrivacyError as e:
+        return make_response({"message": str(e)}, 400)
+    try:
+        report = export_dataset(sqlite_db, output_dir, privacy)
+    except FileNotFoundError:
+        write_error_log("DirectoryNotFound", "Output directory does not exist.")
+        return make_response({"message": "Output directory does not exist."}, 409)
+    except Exception:
+        write_error_log("Unkown", traceback.format_exc())
+        return make_response({"message": "Internal server error."}, 500)
+    return make_response(
+        {
+            "path": str(report.path),
+            "rows": report.row_counts,
+            **privacy_info(privacy),
+        },
+        201,
+    )

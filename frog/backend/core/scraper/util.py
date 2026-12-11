@@ -4,7 +4,7 @@ import traceback
 import queue
 import telethon
 from telethon.errors import ChannelPrivateError
-from frog.backend.core.db import pseudonymizer, sqlite_db
+from frog.backend.core.db import project_pseudonymizer, sqlite_db
 from frog.backend.core.interface_classes.ErrorLog import (
     write_error_log,
     FLOOD_WAIT_ABORT_THRESHOLD,
@@ -128,9 +128,8 @@ async def scrape_single_channel(
             sqlite_db,
             run_type="scrape",
             config=config.to_json_dict(),
-            pseudonymization_fingerprint=pseudonymizer.fingerprint,
             seeds=[str(channel_id)],
-            accounts=[pseudonymizer.account(phone)],
+            accounts=[project_pseudonymizer.account(phone)],
         )
     client = await start_client(credentials.as_dict(), client_handler)
     if client == None:
@@ -141,11 +140,10 @@ async def scrape_single_channel(
     try:
         result = await collect_channel(
             db=sqlite_db,
-            pseudonymizer=pseudonymizer,
             client=client,
             channel_id=channel_id,
             run_id=run_id,
-            account_key=pseudonymizer.account(phone),
+            account_key=project_pseudonymizer.account(phone),
             config=config,
             should_abort=lambda: scrape_handler.abort_scraper(phone),
         )

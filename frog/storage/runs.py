@@ -88,7 +88,6 @@ def start_run(
     *,
     run_type: str,
     config: Mapping[str, Any],
-    pseudonymization_fingerprint: str,
     seeds: Sequence[str] = (),
     accounts: Sequence[str] = (),
     started_at: datetime | None = None,
@@ -104,8 +103,8 @@ def start_run(
         conn.execute(
             "INSERT INTO scrape_runs (run_id, run_type, status, started_at, tool_version, "
             "git_commit, python_version, telethon_version, sqlite_version, platform, "
-            "pseudonymization_fingerprint, config_json, accounts_json, notes) "
-            "VALUES (?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "config_json, accounts_json, notes) "
+            "VALUES (?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 run_id,
                 run_type,
@@ -116,7 +115,6 @@ def start_run(
                 env["telethon_version"],
                 env["sqlite_version"],
                 f"{env['platform']}; frozen={env['frozen_executable']}",
-                pseudonymization_fingerprint,
                 json.dumps(dict(config), sort_keys=True, default=_json_default),
                 json.dumps(sorted(set(accounts))),
                 notes,
@@ -328,9 +326,9 @@ def methods_summary(db: Database, run_id: str) -> str:
             "time-stamped snapshots together with each message's age at observation; "
             "re-check thresholds were "
             f"{config.get('recheck_days', 'n/a')} days after publication. All timestamps "
-            "are stored in UTC. Telegram user identifiers were pseudonymised with a "
-            "keyed hash (HMAC-SHA256) before storage "
-            f"(key fingerprint `{run['pseudonymization_fingerprint']}`)."
+            "are stored in UTC. Identifiers were stored as delivered by Telegram; "
+            "whether and how a published dataset was pseudonymised is documented in "
+            "the manifest of the respective export."
         ),
         "",
         "Collection configuration:",

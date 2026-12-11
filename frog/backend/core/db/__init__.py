@@ -10,11 +10,11 @@ from frog.backend.core.paths import db_dir
 from frog.collection.pseudonymize import Pseudonymizer
 from frog.storage.database import Database
 from frog.storage.legacy_tinydb import import_legacy_tinydb
-from frog.storage.settings import ensure_pseudonymization
 
 # Research data: SQLite (schema in frog/storage/schema.py) ---------------------
 SQLITE_PATH = os.path.join(db_dir, "frog.sqlite3")
-# Secret pseudonymisation key. Never share it together with the database.
+# Secret project key for optional export pseudonymisation and account labels.
+# Never share it together with exported data.
 PSEUDONYMIZATION_KEY_PATH = os.path.join(db_dir, "pseudonymization.key")
 # FROG v1.0 data file. It is imported once and left untouched afterwards.
 LEGACY_DATA_PATH = os.path.join(db_dir, "f-r-o-g_data.db")
@@ -34,15 +34,14 @@ db_cred = cred_db.table("credentials")
 db_error_log = error_db.table("error_log")
 
 sqlite_db = Database(SQLITE_PATH)
-pseudonymizer = Pseudonymizer.load_or_create(PSEUDONYMIZATION_KEY_PATH)
-ensure_pseudonymization(sqlite_db, pseudonymizer)
+# Used for a_ labels of the collecting accounts (never store phone numbers in
+# the research database) and for exports with the project key.
+project_pseudonymizer = Pseudonymizer.load_or_create(PSEUDONYMIZATION_KEY_PATH)
 
 legacy_import_report = None
 if os.path.exists(LEGACY_DATA_PATH):
     try:
-        legacy_import_report = import_legacy_tinydb(
-            sqlite_db, pseudonymizer, LEGACY_DATA_PATH
-        )
+        legacy_import_report = import_legacy_tinydb(sqlite_db, LEGACY_DATA_PATH)
         if not legacy_import_report.already_imported:
             with error_db_lock:
                 for warning in legacy_import_report.warnings:

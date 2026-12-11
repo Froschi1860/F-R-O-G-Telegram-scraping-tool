@@ -12,7 +12,7 @@ from frog.backend.core.interface_classes.ClientHandler import (
     disconnect_client,
 )
 from frog.backend.core.interface_classes.Channel import query_meta_data
-from frog.backend.core.db import pseudonymizer, sqlite_db
+from frog.backend.core.db import project_pseudonymizer, sqlite_db
 from frog.collection.collector import CollectionConfig
 from frog.storage.runs import add_seeds, finish_run, start_run
 from frog.backend.core.scraper_util.mapper_util import map_ref_to_id
@@ -120,10 +120,10 @@ async def scrape_channels():
             config=CollectionConfig.from_legacy_cfg(
                 scrape_handler.cfg()
             ).to_json_dict(),
-            pseudonymization_fingerprint=pseudonymizer.fingerprint,
             seeds=[str(ref) for ref in refs],
             accounts=[
-                pseudonymizer.account(cred.phone()) for cred in ready_credentials
+                project_pseudonymizer.account(cred.phone())
+                for cred in ready_credentials
             ],
         )
         if len(ready_credentials) == 0:

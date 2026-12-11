@@ -2,7 +2,7 @@
 
 Dieses Dokument beschreibt die mit Baustein 1 eingeführte Datenhaltung von
 F-R-O-G (Version `1.1.0.dev1`): Architektur, Datenwörterbuch,
-Operationalisierungen, Pseudonymisierung, Migration von v1.0 und die
+Operationalisierungen, Pseudonymisierung beim Export, Migration von v1.0 und die
 Arbeitsschritte auf GitHub.
 
 ---
@@ -13,7 +13,7 @@ Arbeitsschritte auf GitHub.
 frog/
 ├── collection/              # Erhebung – ohne Flask/pywebview, headless testbar
 │   ├── timeutil.py          # UTC-Speicherformat, Legacy-Zeitstempel, Export-Umrechnung
-│   ├── pseudonymize.py      # HMAC-Pseudonymisierung (Schlüssel außerhalb der DB)
+│   ├── pseudonymize.py      # HMAC-Pseudonymisierung (nur für Exporte und Account-Labels)
 │   ├── telegram_links.py    # URL → Domain, t.me-/tg://-Links (Schneeball-Basis)
 │   ├── normalize.py         # Telethon-/Legacy-Dict → NormalizedMessage + Fingerprints
 │   └── collector.py         # Kanal erheben: neue Nachrichten, Re-Checks, Löschungen
@@ -23,7 +23,8 @@ frog/
 │   ├── channels.py          # Kanäle, Referenzen, Name-ID-Map, Watermark
 │   ├── messages.py          # Ingest: Versionen, Snapshots, Events, Re-Check-Plan
 │   ├── runs.py              # Provenienz: Runs, Seeds, Kanal-Ergebnisse, Methodentext
-│   ├── settings.py          # Projekt-Einstellungen (Schlüssel-Fingerprint)
+│   ├── privacy.py           # Export-Option: Regeln, Schlüsselmodi, Erklärtext (UI + README)
+│   ├── dataset_export.py    # Forschungsdatensatz: alle Tabellen als CSV + manifest + README
 │   ├── legacy_tinydb.py     # einmalige Migration der v1.0-Daten (+ CLI)
 │   └── compat.py            # v1.0-API (ChannelMeta, query_msgs …) auf SQLite
 └── backend/                 # Flask/pywebview-GUI (nur Adapter geändert)
@@ -40,7 +41,7 @@ CSV/JSON-Export sind unverändert.
 | Datei | Inhalt |
 |---|---|
 | `frog.sqlite3` (+ `-wal`, `-shm`) | Forschungsdaten (neu) |
-| `pseudonymization.key` | geheimer Pseudonymisierungsschlüssel (neu), **nie mit den Daten teilen** |
+| `pseudonymization.key` | geheimer Projektschlüssel für die optionale Export-Pseudonymisierung und die Account-Labels (neu), **nie mit Daten weitergeben** |
 | `f-r-o-g_data.db` | v1.0-Daten; werden beim ersten Start importiert und danach nicht mehr verwendet oder verändert |
 | `f-r-o-g_cred.db`, `f-r-o-g_error.json` | Zugangsdaten und Fehlerlog (bleiben bis Baustein 2 in TinyDB) |
 
@@ -60,8 +61,12 @@ CSV/JSON-Export sind unverändert.
   `frog_last_seen_at`, `frog_deleted_detected_at` und `frog_version`.
   `date` wird wie bisher nach `Europe/Berlin` umgerechnet, jetzt erst beim
   Export (`compat.EXPORT_TIMEZONE`).
-* **`channel_users`** in den Metadaten enthält Pseudonyme (`u_…`) statt
-  Telegram-IDs.
+* **Pseudonymisierung ist eine Export-Option.** Die Datenbank speichert die
+  Original-IDs. In der Data View legt ein Schalter fest, ob Exporte
+  pseudonymisiert werden; eine aufklappbare Erklärung beschreibt genau, was
+  dabei passiert (Abschnitt 5).
+* **Neuer Export „Research dataset“:** alle Tabellen als CSV in einem neuen
+  Ordner, mit `manifest.json` und `README.md`.
 * **Abgebrochene Läufe** hinterlassen keine Lücken mehr. Der nächste Lauf
   holt den fehlenden Bereich nach.
 * **Start- und Enddatum** in der Scraper-Konfiguration werden als
@@ -74,14 +79,15 @@ CSV/JSON-Export sind unverändert.
 
 Konventionen: Alle Zeitstempel sind TEXT in UTC im festen Format
 `YYYY-MM-DDTHH:MM:SS.ffffffZ`. Lexikografische Sortierung entspricht damit der
-zeitlichen. Personen-IDs erscheinen ausschließlich als Pseudonym.
+zeitlichen. Kennungen werden so gespeichert, wie Telegram sie liefert:
+`*_peer_type` (`user`, `chat`, `channel`) plus `*_peer_id`.
 
 ### Nachrichten
 
 | Tabelle | Zweck | Wichtige Spalten |
 |---|---|---|
 | `messages` | aktueller Stand jeder Nachricht | `date_utc`, `text`, `media_type`, `sender_*`, `reply_to_*`, `replies_channel_id` (verknüpfte Diskussionsgruppe), `current_version`, `content_hash`, `moderation_json`, `first_seen_at`, `last_seen_at`, `deleted_detected_at` |
-| `message_versions` | jede inhaltliche Fassung | `version`, `observed_at`, `edit_date_utc`, `text`, `raw_json` (pseudonymisiert), `raw_format` (`telethon_to_dict` / `frog_v1_tinydb`) |
+| `message_versions` | jede inhaltliche Fassung | `version`, `observed_at`, `edit_date_utc`, `text`, `raw_json` (Original von Telegram), `raw_format` (`telethon_to_dict` / `frog_v1_tinydb`) |
 | `engagement_snapshots` | Engagement als Zeitreihe | `scraped_at`, `age_seconds`, `views`, `forwards`, `replies`, `reactions_total`, `reactions_json`, `source`, `timing_quality` |
 | `message_events` | Ereignisprotokoll | `event_type` ∈ {`edited`, `deleted`, `reappeared`, `moderation_changed`}, `observed_at`, `previous_seen_at`, `detail_json` |
 | `messages_fts` | Volltextindex (FTS5, `unicode61`, diakritik-insensitiv) | folgt automatisch dem aktuellen `text` |
@@ -90,9 +96,9 @@ zeitlichen. Personen-IDs erscheinen ausschließlich als Pseudonym.
 
 | Tabelle | Inhalt |
 |---|---|
-| `message_forwards` | Herkunft weitergeleiteter Posts: `from_peer_type`/`from_peer_id` (Kanal/Gruppe), `from_user_key`/`from_name_key` (pseudonymisiert), `orig_post_id`, `orig_date_utc` → Kaskaden & Time-to-Forward |
+| `message_forwards` | Herkunft weitergeleiteter Posts: `from_peer_type`/`from_peer_id` (Kanal, Gruppe oder Nutzer), `from_name` (Name verdeckter Absender), `orig_post_id`, `orig_date_utc` → Kaskaden & Time-to-Forward |
 | `message_urls` | alle Links mit `source` ∈ {`text`, `text_link`, `webpage`, `button`}, `domain` (Host ohne `www.`), `tg_username`/`tg_post_id`/`tg_channel_id`/`tg_invite` für Telegram-Links |
-| `message_mentions` | `@username`-Mentions (`kind = 'username'`) und Mentions ohne Username (`kind = 'user'`, pseudonymisiert) |
+| `message_mentions` | `@username`-Mentions (`kind = 'username'`, Spalte `username`) und Mentions ohne Username (`kind = 'user'`, Spalte `user_id`) |
 | `message_hashtags` | `#hashtags` und `$cashtags` (casefold) |
 
 Views für die direkte Analyse: `v_engagement_latest` (letzter Snapshot je
@@ -104,7 +110,7 @@ Nachricht) und `v_forward_edges` (Kanal-zu-Kanal-Forward-Kanten).
 |---|---|
 | `channels` | `username`, `title`, `accessible`, `last_msg_id` (Watermark), `first_seen_at`, `last_scraped_at` |
 | `channel_refs`, `name_id_map` | eingegebene Referenzen → Kanal-ID |
-| `scrape_runs` | ein Datensatz pro Scraper-Job: Typ, Status, Start/Ende, FROG-Version, Git-Commit, Python/Telethon/SQLite-Version, Plattform, Konfiguration (JSON), pseudonymisierte Accounts, Schlüssel-Fingerprint |
+| `scrape_runs` | ein Datensatz pro Scraper-Job: Typ, Status, Start/Ende, FROG-Version, Git-Commit, Python/Telethon/SQLite-Version, Plattform, Konfiguration (JSON), sammelnde Accounts als `a_…`-Labels (nie Telefonnummern) |
 | `scrape_run_seeds` | Seed-Liste in Eingabereihenfolge (auch nachträglich hinzugefügte) |
 | `scrape_run_channels` | Ergebnis pro Kanal: Status, `stop_reason`, Watermark vorher/nachher, Zähler (neu, re-fetched, re-checked, edits, Löschungen, Moderation), Fehler |
 | `legacy_imports` | importierte v1.0-Dateien (SHA-256) |
@@ -167,35 +173,68 @@ Snapshots ausgeschlossen werden.
 
 ---
 
-## 5. Pseudonymisierung und Schlüsselkonzept (für den DMP)
+## 5. Pseudonymisierung beim Export (für den DMP)
 
-* **Verfahren:** HMAC-SHA256 mit einem geheimen 256-Bit-Projektschlüssel.
-  Pseudonyme werden auf 80 Bit gekürzt (`u_` + 20 Hex-Zeichen). Ein
-  einfacher Hash mit bekanntem Salt wäre unzureichend: Telegram-IDs sind
-  aufzählbare Ganzzahlen und ließen sich per Brute Force zurückrechnen.
-* **Erfasst werden:** alle Werte unter `user_id` und `inviter_id`, Listen
-  unter `users` (also `PeerUser`, Mentions, Service-Aktionen, Reaktions- und
-  Replier-Listen), Namen verdeckter Absender in Forward-Headern sowie
-  geteilte Kontaktkarten (Telefonnummer und Name werden entfernt).
-* **Nicht pseudonymisiert:** Kanal- und Gruppen-IDs, Bots (`via_bot_id`),
-  Autor:innen-Signaturen von Kanalposts (`post_author`, öffentlich) und der
-  Nachrichtentext selbst, einschließlich darin genannter `@usernames`.
-* **Schlüssel:** `AppData/storage/pseudonymization.key` (Hex, Dateirechte
-  0600), getrennt von der Datenbank. Die Datenbank speichert nur einen
-  Fingerprint. Mit einem fremden Schlüssel verweigert FROG den Start, damit
-  sich Pseudonyme nie vermischen.
-* **Weitergabe:** `frog.sqlite3` ohne Schlüssel weitergeben. Wird der
-  Schlüssel nach Projektende vernichtet, ist eine Re-Identifikation über FROG
-  ausgeschlossen. Die Pseudonyme bleiben dabei innerhalb des Datensatzes
-  konsistent, Netzwerkanalysen funktionieren also weiter.
-* **Rechtlicher Rahmen:** Pseudonymisierte Daten bleiben personenbezogen
-  (Art. 4 Nr. 5 DSGVO). Politische Meinungen in Texten können besondere
-  Kategorien nach Art. 9 DSGVO sein. Löschfristen und ein DMP-Kapitel folgen
-  in Baustein 2.
-* **Scraping vs. DSA:** Der Datenzugang nach Art. 40 DSA gilt nur für sehr
-  große Plattformen (VLOPs/VLOSEs). Für Telegram bleibt die eigene,
-  dokumentierte Erhebung der Regelfall. Die Provenienztabellen dienen genau
-  dieser Dokumentation.
+**Grundsatz:** Die Entscheidung liegt bei den Forschenden. FROG speichert
+lokal die Original-Kennungen. Pseudonymisiert wird optional beim Export, denn
+erst dort verlassen Daten das Projekt oder werden veröffentlicht. Die Option
+gilt für alle Exporte der Data View: Einzelkanal (CSV/JSON), alle Kanäle,
+Metadaten und den Forschungsdatensatz.
+
+**Was ersetzt wird, wenn die Option an ist:**
+
+* jede Telegram-Nutzer-ID → `u_` + 20 Hex-Zeichen. Das betrifft Absender in
+  Gruppen und Kommentaren, Nutzer als Forward-Herkunft, Mentions ohne
+  Username, Antworten auf Nutzer in anderen Chats sowie alle Nutzer-IDs im
+  Roh-JSON (inkl. Reaktions- und Replier-Listen und Service-Nachrichten)
+* Namen verdeckter Forward-Absender → `n_…`
+* geteilte Kontaktkarten: Telefonnummer, Vor- und Nachname, vCard werden entfernt
+* Konsistenz: Dieselbe Person bekommt im ganzen Export dasselbe Pseudonym.
+  Zählungen, Netzwerke und Längsschnitte funktionieren also weiter.
+* Verfahren: HMAC-SHA256, auf 80 Bit gekürzt. Ein einfacher Hash wäre
+  unzureichend, weil Telegram-IDs aufzählbare Zahlen sind.
+
+**Was nicht verändert wird** (und in der Oberfläche ausdrücklich genannt ist):
+
+* Nachrichtentexte, einschließlich darin geschriebener @usernames, Namen und
+  Telefonnummern
+* @usernames in `message_mentions` und Telegram-Links in `message_urls`
+* Kanal- und Gruppen-IDs, -Usernames und -Titel
+* `post_author` (Signaturen von Kanalposts; können Klarnamen sein)
+* Bot-IDs, Medien-IDs, URLs, Engagement-Werte, Zeitstempel
+
+**Zwei Schlüssel-Varianten:**
+
+| | Projektschlüssel | Einmalschlüssel |
+|---|---|---|
+| Schlüssel | `AppData/storage/pseudonymization.key` | zufällig, nach dem Export verworfen |
+| Gleiche Pseudonyme in mehreren Exporten | ja, Exporte sind verknüpfbar | nein |
+| Rückprüfung einer bekannten ID | mit Schlüsseldatei möglich | unmöglich, auch für euch |
+| `key_fingerprint` im Manifest | ja | nein |
+
+„Export all channels“ zählt als ein Export. Alle Kanäle teilen sich dann
+denselben Einmalschlüssel.
+
+**Kennzeichnung:** Pseudonymisierte Dateien erhalten den Suffix
+`_pseudonymized` (z. B. `1001_pseudonymized.csv`, Datensatz-Ordner
+`frog_dataset_…_pseudonymized`). Daneben liegt `PSEUDONYMIZATION_NOTICE.md`
+bzw. im Datensatz-Ordner `README.md` und `manifest.json` mit Schlüsselmodus,
+Fingerprint und den Listen der ersetzten und nicht ersetzten Felder. Die
+Erklärtexte stammen aus einer einzigen Quelle (`frog/storage/privacy.py`).
+Oberfläche, README und Code können deshalb nicht auseinanderlaufen.
+
+**Immer angewendet:** Die eigenen Telefonnummern der sammelnden Accounts
+landen nie in der Forschungsdatenbank, das Provenienz-Log enthält nur
+`a_…`-Labels.
+
+**Rechtlicher Rahmen:** Pseudonymisierte Daten bleiben personenbezogen
+(Art. 4 Nr. 5 DSGVO). Texte können Personen identifizieren, und mit dem
+Projektschlüssel ist eine Re-Identifikation möglich. Pseudonymisierung ist
+eine Garantie im Sinne von Art. 89 DSGVO, keine Anonymisierung. Die lokale
+Datenbank enthält Klar-IDs und sollte entsprechend geschützt werden
+(Zugriffsrechte, verschlüsselter Datenträger). Der Datenzugang nach Art. 40
+DSA gilt nur für sehr große Plattformen (VLOPs/VLOSEs); für Telegram bleibt
+die eigene, dokumentierte Erhebung der Regelfall.
 
 ---
 
@@ -210,19 +249,25 @@ existiert:
    halb importiert zurück, und er wird beim nächsten Start erneut versucht
    (Fehler im Error Log).
 3. Die oberste `date`-Angabe lag in v1.0 in Berliner Zeit vor, verschachtelte
-   Zeitstempel in UTC. Beides wird nach UTC normalisiert, Nutzer-IDs werden
-   pseudonymisiert.
+   Zeitstempel in UTC. Beides wird nach UTC normalisiert. Nutzer-IDs bleiben
+   unverändert.
+
+Falls ihr den ersten Entwurf von Baustein 1 (Patch 0001 ohne 0002) schon
+gestartet habt: Er hat beim Speichern pseudonymisiert. FROG erkennt solche
+Datenbanken und startet mit einem Hinweis nicht. Dann einfach
+`AppData/storage/frog.sqlite3` löschen. Beim nächsten Start werden die
+v1.0-Daten aus der unveränderten `f-r-o-g_data.db` neu importiert, jetzt mit
+Original-IDs.
 
 Manuell (z. B. auf einem Server):
 
 ```bash
 python -m frog.storage.legacy_tinydb AppData/storage/f-r-o-g_data.db \
-    AppData/storage/frog.sqlite3 AppData/storage/pseudonymization.key
+    AppData/storage/frog.sqlite3
 ```
 
 Nach erfolgreicher Prüfung (Data View, Stichproben-Export) kann die alte
-Datei archiviert werden. **Achtung:** Sie enthält noch Klar-IDs. Sie sollte
-gemäß Löschkonzept sicher gelöscht oder verschlüsselt archiviert werden.
+Datei gemäß eurem Löschkonzept archiviert oder gelöscht werden.
 
 ---
 
@@ -274,9 +319,12 @@ In R: `DBI::dbConnect(RSQLite::SQLite(), "frog.sqlite3")`. In Python:
 git clone https://github.com/Froschi1860/F-R-O-G-Telegram-scraping-tool.git
 cd F-R-O-G-Telegram-scraping-tool
 git checkout -b feature/baustein-1-storage
-git am /pfad/zu/0001-baustein-1-storage.patch      # übernimmt Commit inkl. Nachricht
-git commit --amend --reset-author --no-edit       # eigenen Namen als Autor:in setzen
+git am /pfad/zu/0001-baustein-1-storage.patch      # Datenmodell, UTC, Provenienz …
+git am /pfad/zu/0002-export-pseudonymisation.patch # Rohdaten speichern, Export-Option
+git rebase --exec "git commit --amend --reset-author --no-edit" main   # eigener Name als Autor:in
 ```
+
+Wer 0001 bereits übernommen hat, wendet nur noch 0002 an.
 
 ### Variante B: Dateien kopieren
 
@@ -292,10 +340,17 @@ git add frog/__init__.py frog/collection frog/storage \
         frog/backend/core/interface_classes/ScrapeHandler.py \
         frog/backend/core/scraper_util/__init__.py \
         frog/backend/core/scraper/util.py frog/backend/core/scraper/views.py \
+        frog/backend/core/data_view/views.py frog/backend/core/io_util/export.py \
+        frog/frontend/templates/data-view.html frog/frontend/static/exportPrivacy.js \
+        frog/frontend/static/dataView.js frog/frontend/static/channelMsgs.js \
         tests docs .github requirements.txt requirements-test.txt \
         pytest.ini mypy.ini README.md
-git commit -m "Baustein 1: SQLite storage, UTC, provenance, engagement snapshots, edits/deletions"
+git rm --cached -q frog/storage/settings.py 2>/dev/null; rm -f frog/storage/settings.py
+git commit -m "Baustein 1: SQLite storage, UTC, provenance, export pseudonymisation"
 ```
+
+Hinweis: `frog/storage/settings.py` aus dem ersten Entwurf entfällt. Falls die
+Datei aus einem früheren ZIP noch im Repo liegt, bitte löschen.
 
 ### Testen
 
@@ -328,7 +383,9 @@ und 3.13 sowie den Flask-Smoke-Test. Erst mergen, wenn alles grün ist.
   Gruppe via `GetFullChannel`) und **Kommentar-Scraping** aus verknüpften
   Diskussionsgruppen. `replies_channel_id` ist bereits gespeichert.
 * Credentials im OS-Schlüsselbund statt TinyDB mit festem Schlüssel,
-  2FA-Login, Pseudonymisierungsschlüssel ebenfalls im Schlüsselbund.
+  2FA-Login, Projektschlüssel ebenfalls im Schlüsselbund.
+* Mehr Variablen zu Accounts (Bot, Premium, Verified, Scam/Fake, geschätztes
+  Registrierungsjahr), optional mit pseudonymisiert exportierbar.
 * CLI und Docker für Monitoring-Läufe (zeitgesteuerte Re-Checks ohne GUI).
 * Paginierte Data View; Exporte nach Parquet/JSONL inkl. Snapshot- und
   Event-Tabellen; konfigurierbare Export-Zeitzone in der Oberfläche.

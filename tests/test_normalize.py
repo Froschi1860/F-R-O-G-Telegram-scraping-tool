@@ -14,14 +14,13 @@ from frog.collection.normalize import (
     to_jsonable,
     utf16_slice,
 )
-from frog.collection.pseudonymize import Pseudonymizer
 from tests.fakes import T0, legacy_message_dict, make_message
 
 UTC = timezone.utc
 
 
-def _norm(message: types.Message, p: Pseudonymizer):  # type: ignore[no-untyped-def]
-    return normalize_message(message.to_dict(), p, raw_format=RAW_FORMAT_TELETHON)
+def _norm(message: types.Message):  # type: ignore[no-untyped-def]
+    return normalize_message(message.to_dict(), raw_format=RAW_FORMAT_TELETHON)
 
 
 def test_utf16_offsets_with_emoji() -> None:
@@ -30,7 +29,7 @@ def test_utf16_offsets_with_emoji() -> None:
     assert utf16_slice(text, 18, 19) == "https://example.org"
 
 
-def test_entities_urls_mentions_hashtags(pseudonymizer: Pseudonymizer) -> None:
+def test_entities_urls_mentions_hashtags() -> None:
     text = "🔥 @SomeOne shares https://t.me/otherchan/5 #Breaking $TSLA link"
     message = make_message(
         10,
@@ -66,7 +65,7 @@ def test_entities_urls_mentions_hashtags(pseudonymizer: Pseudonymizer) -> None:
             ]
         ),
     )
-    n = _norm(message, pseudonymizer)
+    n = _norm(message)
     assert [(u.source, u.domain) for u in n.urls] == [
         ("text", "t.me"),
         ("text_link", "example.org"),
@@ -75,9 +74,9 @@ def test_entities_urls_mentions_hashtags(pseudonymizer: Pseudonymizer) -> None:
     ]
     assert n.urls[0].tg_username == "otherchan" and n.urls[0].tg_post_id == 5
     assert n.urls[3].tg_invite is True
-    assert [(m.kind, m.value) for m in n.mentions] == [
-        ("username", "someone"),
-        ("user", pseudonymizer.user(4242)),
+    assert [(m.kind, m.username, m.user_id) for m in n.mentions] == [
+        ("username", "someone", None),
+        ("user", None, 4242),
     ]
     assert [(h.kind, h.tag) for h in n.hashtags] == [
         ("hashtag", "breaking"),
@@ -86,7 +85,7 @@ def test_entities_urls_mentions_hashtags(pseudonymizer: Pseudonymizer) -> None:
     assert n.media_type == "web_page"
 
 
-def test_forward_reply_and_engagement(pseudonymizer: Pseudonymizer) -> None:
+def test_forward_reply_and_engagement() -> None:
     message = make_message(
         11,
         views=1500,
@@ -102,7 +101,7 @@ def test_forward_reply_and_engagement(pseudonymizer: Pseudonymizer) -> None:
         ),
         reply_to=types.MessageReplyHeader(reply_to_msg_id=3, reply_to_top_id=2),
     )
-    n = _norm(message, pseudonymizer)
+    n = _norm(message)
     assert n.engagement.views == 1500
     assert n.engagement.forwards == 12
     assert n.engagement.replies == 4
@@ -126,19 +125,14 @@ def test_forward_reply_and_engagement(pseudonymizer: Pseudonymizer) -> None:
     assert (n.reply_to_msg_id, n.reply_to_top_id) == (3, 2)
 
 
-def test_user_ids_never_reach_the_normalized_record(
-    pseudonymizer: Pseudonymizer,
-) -> None:
+def test_original_identifiers_are_stored_unchanged() -> None:
     message = make_message(12, from_user=31337, text="hi")
-    n = _norm(message, pseudonymizer)
-    assert n.sender_type == "user"
-    assert n.sender_user_key == pseudonymizer.user(31337)
-    assert "31337" not in n.raw_json
+    n = _norm(message)
+    assert (n.sender_type, n.sender_peer_id) == ("user", 31337)
+    assert json.loads(n.raw_json)["from_id"] == {"_": "PeerUser", "user_id": 31337}
 
 
-def test_content_hash_ignores_engagement_and_file_reference(
-    pseudonymizer: Pseudonymizer,
-) -> None:
+def test_content_hash_ignores_engagement_and_file_reference() -> None:
     def photo(reference: bytes) -> types.MessageMediaPhoto:
         return types.MessageMediaPhoto(
             photo=types.Photo(
@@ -151,25 +145,18 @@ def test_content_hash_ignores_engagement_and_file_reference(
             )
         )
 
-    first = _norm(
-        make_message(13, text="same", views=1, media=photo(b"\x01")), pseudonymizer
-    )
+    first = _norm(make_message(13, text="same", views=1, media=photo(b"\x01")))
     second = _norm(
         make_message(
             13, text="same", views=99, reactions=[("👍", 3)], media=photo(b"\x02")
         ),
-        pseudonymizer,
     )
-    edited = _norm(
-        make_message(13, text="changed", media=photo(b"\x01")), pseudonymizer
-    )
+    edited = _norm(make_message(13, text="changed", media=photo(b"\x01")))
     assert first.content_hash == second.content_hash
     assert first.content_hash != edited.content_hash
 
 
-def test_legacy_and_telethon_format_have_the_same_fingerprint(
-    pseudonymizer: Pseudonymizer,
-) -> None:
+def test_legacy_and_telethon_format_have_the_same_fingerprint() -> None:
     message = make_message(
         14,
         text="Legacy check https://example.org",
@@ -185,23 +172,22 @@ def test_legacy_and_telethon_format_have_the_same_fingerprint(
         ),
         from_user=77,
     )
-    new = _norm(message, pseudonymizer)
+    new = _norm(message)
     legacy = normalize_message(
-        legacy_message_dict(message), pseudonymizer, raw_format=RAW_FORMAT_LEGACY
+        legacy_message_dict(message), raw_format=RAW_FORMAT_LEGACY
     )
     assert legacy.content_hash == new.content_hash
     assert legacy.date_utc == new.date_utc
     assert legacy.forward == new.forward
     assert legacy.urls == new.urls
-    assert legacy.sender_user_key == new.sender_user_key
+    assert (legacy.sender_type, legacy.sender_peer_id) == ("user", 77)
+    assert legacy.sender_peer_id == new.sender_peer_id
     assert legacy.media_type == new.media_type == "photo"
 
 
-def test_moderation_state(pseudonymizer: Pseudonymizer) -> None:
-    plain = _norm(make_message(15), pseudonymizer)
-    restricted = _norm(
-        make_message(15, restriction=[("android", "porn", "blocked")]), pseudonymizer
-    )
+def test_moderation_state() -> None:
+    plain = _norm(make_message(15))
+    restricted = _norm(make_message(15, restriction=[("android", "porn", "blocked")]))
     assert plain.moderation_json is None
     assert restricted.moderation_json is not None
     assert (
@@ -211,16 +197,14 @@ def test_moderation_state(pseudonymizer: Pseudonymizer) -> None:
     assert plain.content_hash == restricted.content_hash
 
 
-def test_service_message(pseudonymizer: Pseudonymizer) -> None:
+def test_service_message() -> None:
     service = types.MessageService(
         id=16,
         peer_id=types.PeerChannel(1001),
         date=T0,
         action=types.MessageActionPinMessage(),
     )
-    n = normalize_message(
-        service.to_dict(), pseudonymizer, raw_format=RAW_FORMAT_TELETHON
-    )
+    n = normalize_message(service.to_dict(), raw_format=RAW_FORMAT_TELETHON)
     assert n.message_kind == "service"
     assert n.service_action == "MessageActionPinMessage"
     assert n.text is None
@@ -237,12 +221,12 @@ def test_service_message(pseudonymizer: Pseudonymizer) -> None:
 )
 def test_invalid_messages_raise(raw: dict, pseudonymizer: Pseudonymizer) -> None:  # type: ignore[type-arg]
     with pytest.raises(MessageNormalizationError):
-        normalize_message(raw, pseudonymizer, raw_format=RAW_FORMAT_TELETHON)
+        normalize_message(raw, raw_format=RAW_FORMAT_TELETHON)
 
 
-def test_unknown_raw_format(pseudonymizer: Pseudonymizer) -> None:
+def test_unknown_raw_format() -> None:
     with pytest.raises(ValueError):
-        normalize_message({}, pseudonymizer, raw_format="csv")
+        normalize_message({}, raw_format="csv")
 
 
 def test_to_jsonable_matches_v1_encoder() -> None:

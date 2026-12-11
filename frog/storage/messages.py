@@ -63,7 +63,6 @@ _CONTENT_COLUMNS = (
     "post_author",
     "sender_type",
     "sender_peer_id",
-    "sender_user_key",
     "via_bot_id",
     "reply_to_msg_id",
     "reply_to_top_id",
@@ -125,15 +124,14 @@ def _replace_structures(
     if forward is not None:
         conn.execute(
             "INSERT INTO message_forwards (channel_id, message_id, from_peer_type, from_peer_id, "
-            "from_user_key, from_name_key, orig_post_id, orig_date_utc, post_author, "
-            "saved_from_peer_type, saved_from_peer_id, saved_from_msg_id, imported, psa_type) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "from_name, orig_post_id, orig_date_utc, post_author, saved_from_peer_type, "
+            "saved_from_peer_id, saved_from_msg_id, imported, psa_type) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 *key,
                 forward.from_peer_type,
                 forward.from_peer_id,
-                forward.from_user_key,
-                forward.from_name_key,
+                forward.from_name,
                 forward.orig_post_id,
                 forward.orig_date_utc,
                 forward.post_author,
@@ -163,10 +161,10 @@ def _replace_structures(
         ],
     )
     conn.executemany(
-        "INSERT INTO message_mentions (channel_id, message_id, position, kind, value) "
-        "VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO message_mentions (channel_id, message_id, position, kind, username, "
+        "user_id) VALUES (?, ?, ?, ?, ?, ?)",
         [
-            (*key, mention.position, mention.kind, mention.value)
+            (*key, mention.position, mention.kind, mention.username, mention.user_id)
             for mention in message.mentions
         ],
     )

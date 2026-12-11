@@ -2,8 +2,9 @@
 
 Input is either ``telethon.tl.custom.Message.to_dict()`` (current scraper) or
 a message dict as stored by FROG v1.0 in TinyDB (legacy import). Both formats
-are mapped onto one :class:`NormalizedMessage`. The raw dict is kept,
-pseudonymised, as JSON for full reproducibility.
+are mapped onto one :class:`NormalizedMessage`. The raw dict is kept
+unchanged (JSON) for full reproducibility. Storage holds the original Telegram
+identifiers; pseudonymisation is an export option (``frog.storage.privacy``).
 
 Measurement decisions are documented in ``docs/baustein-1.md``. The key ones:
 
@@ -27,7 +28,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from frog.collection.pseudonymize import Pseudonymizer
 from frog.collection.telegram_links import parse_url
 from frog.collection.timeutil import coerce_utc_iso, ensure_utc, parse_iso
 
@@ -95,8 +95,7 @@ class Engagement:
 class ForwardInfo:
     from_peer_type: str | None
     from_peer_id: int | None
-    from_user_key: str | None
-    from_name_key: str | None
+    from_name: str | None
     orig_post_id: int | None
     orig_date_utc: str | None
     post_author: str | None
@@ -122,8 +121,9 @@ class UrlRef:
 @dataclass(frozen=True)
 class Mention:
     position: int
-    kind: str  # 'username' | 'user'
-    value: str
+    kind: str  # 'username' (@mention) | 'user' (mention of a user without username)
+    username: str | None
+    user_id: int | None
 
 
 @dataclass(frozen=True)
@@ -145,7 +145,6 @@ class NormalizedMessage:
     post_author: str | None
     sender_type: str | None
     sender_peer_id: int | None
-    sender_user_key: str | None
     via_bot_id: int | None
     reply_to_msg_id: int | None
     reply_to_top_id: int | None
@@ -228,22 +227,19 @@ def utf16_slice(text: str, offset: int, length: int) -> str:
     return encoded[start:end].decode("utf-16-le", errors="replace")
 
 
-def _peer(value: Any) -> tuple[str | None, int | None, str | None]:
-    """Return ``(peer_type, peer_id, user_key)`` for a Peer dict."""
+def _peer(value: Any) -> tuple[str | None, int | None]:
+    """Return ``(peer_type, peer_id)`` for a Peer dict (user, chat or channel)."""
     peer = _mapping(value)
     if peer is None:
-        return None, None, None
+        return None, None
     kind = tl_kind(peer)
     if kind == "PeerChannel":
-        return "channel", _int_or_none(peer.get("channel_id")), None
+        return "channel", _int_or_none(peer.get("channel_id"))
     if kind == "PeerChat":
-        return "chat", _int_or_none(peer.get("chat_id")), None
+        return "chat", _int_or_none(peer.get("chat_id"))
     if kind == "PeerUser":
-        user = peer.get("user_id")
-        if not isinstance(user, str):
-            raise MessageNormalizationError("user peer was not pseudonymised")
-        return "user", None, user
-    return None, None, None
+        return "user", _int_or_none(peer.get("user_id"))
+    return None, None
 
 
 # --------------------------------------------------------------------------- #
@@ -429,16 +425,15 @@ def _forward(data: Mapping[str, Any]) -> ForwardInfo | None:
     header = _mapping(data.get("fwd_from"))
     if header is None:
         return None
-    from_type, from_id, from_user = _peer(header.get("from_id"))
-    saved_type, saved_id, _saved_user = _peer(header.get("saved_from_peer"))
+    from_type, from_id = _peer(header.get("from_id"))
+    saved_type, saved_id = _peer(header.get("saved_from_peer"))
     from_name = header.get("from_name")
     post_author = header.get("post_author")
     psa_type = header.get("psa_type")
     return ForwardInfo(
         from_peer_type=from_type,
         from_peer_id=from_id,
-        from_user_key=from_user,
-        from_name_key=from_name if isinstance(from_name, str) and from_name else None,
+        from_name=from_name if isinstance(from_name, str) and from_name else None,
         orig_post_id=_int_or_none(header.get("channel_post")),
         orig_date_utc=coerce_utc_iso(header.get("date")),
         post_author=post_author if isinstance(post_author, str) else None,
@@ -489,11 +484,11 @@ def _entities(
         elif kind == "MessageEntityMention":
             username = utf16_slice(text, offset, length).strip().lstrip("@").lower()
             if username:
-                mentions.append(Mention(len(mentions), "username", username))
+                mentions.append(Mention(len(mentions), "username", username, None))
         elif kind == "MessageEntityMentionName":
-            user_key = entity_map.get("user_id")
-            if isinstance(user_key, str):
-                mentions.append(Mention(len(mentions), "user", user_key))
+            user_id = _int_or_none(entity_map.get("user_id"))
+            if user_id is not None:
+                mentions.append(Mention(len(mentions), "user", None, user_id))
         elif kind in ("MessageEntityHashtag", "MessageEntityCashtag"):
             tag = utf16_slice(text, offset, length).strip().lstrip("#$").casefold()
             if tag:
@@ -516,13 +511,11 @@ def _entities(
 # --------------------------------------------------------------------------- #
 
 
-def normalize_message(
-    raw: Mapping[str, Any], pseudonymizer: Pseudonymizer, *, raw_format: str
-) -> NormalizedMessage:
+def normalize_message(raw: Mapping[str, Any], *, raw_format: str) -> NormalizedMessage:
     """Normalise one message dict (Telethon ``to_dict()`` or FROG v1.0 legacy)."""
     if raw_format not in RAW_FORMATS:
         raise ValueError(f"unknown raw format {raw_format!r}")
-    data = pseudonymizer.scrub(to_jsonable(raw))
+    data = to_jsonable(raw)
     if not isinstance(data, dict):
         raise MessageNormalizationError("message is not a mapping")
     kind = tl_kind(data)
@@ -544,7 +537,7 @@ def normalize_message(
     text = raw_text if isinstance(raw_text, str) else None
     if is_service and not text:
         text = None
-    sender_type, sender_peer_id, sender_user_key = _peer(data.get("from_id"))
+    sender_type, sender_peer_id = _peer(data.get("from_id"))
     reply = _mapping(data.get("reply_to"))
     reply_peer_type: str | None = None
     reply_peer_id: int | None = None
@@ -553,9 +546,7 @@ def normalize_message(
     if reply is not None and tl_kind(reply) == "MessageReplyHeader":
         reply_msg_id = _int_or_none(reply.get("reply_to_msg_id"))
         reply_top_id = _int_or_none(reply.get("reply_to_top_id"))
-        reply_peer_type, reply_peer_id, _reply_user = _peer(
-            reply.get("reply_to_peer_id")
-        )
+        reply_peer_type, reply_peer_id = _peer(reply.get("reply_to_peer_id"))
     replies_map = _mapping(data.get("replies"))
     action = _mapping(data.get("action"))
     post_author = data.get("post_author")
@@ -572,7 +563,6 @@ def normalize_message(
         post_author=post_author if isinstance(post_author, str) else None,
         sender_type=sender_type,
         sender_peer_id=sender_peer_id,
-        sender_user_key=sender_user_key,
         via_bot_id=_int_or_none(data.get("via_bot_id")),
         reply_to_msg_id=reply_msg_id,
         reply_to_top_id=reply_top_id,

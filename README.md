@@ -36,7 +36,8 @@
 4. Detection of edits (full version history), deletions and platform moderation changes
 5. Network structures stored per message: forward origins, mentions, URLs/domains, Telegram links, hashtags, replies
 6. Provenance log per scraper job (configuration, software versions, seeds, per-channel outcomes) and a generated methods paragraph
-7. Pseudonymisation of Telegram user IDs (keyed HMAC, key stored separately from the data)
+7. Original Telegram identifiers are stored; pseudonymisation of user IDs is an export option (project key or one-time key) with a detailed explanation in the Data View
+8. Research dataset export: all tables as CSV with manifest and README
 
 #### Ideas for future
 1. Add customization options for outputs (placeholders in .csv files, timezones for message timestamps)

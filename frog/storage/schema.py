@@ -4,7 +4,9 @@ Conventions
 -----------
 * All timestamps are TEXT in UTC, fixed-width ``YYYY-MM-DDTHH:MM:SS.ffffffZ``
   (see :mod:`frog.collection.timeutil`); lexicographic order = time order.
-* User identifiers only ever appear as pseudonyms (``u_…``), never as raw IDs.
+* Identifiers are stored exactly as delivered by Telegram (``*_peer_type`` +
+  ``*_peer_id`` for users, chats and channels alike). Pseudonymisation is an
+  export option, see :mod:`frog.storage.privacy`.
 * Derived network tables (forwards, URLs, mentions, hashtags) always reflect
   the *current* version of a message; earlier versions stay available in
   ``message_versions.raw_json``.
@@ -56,7 +58,6 @@ CREATE TABLE scrape_runs (
     sqlite_version               TEXT NOT NULL,
     platform                     TEXT NOT NULL,
     storage_timezone             TEXT NOT NULL DEFAULT 'UTC',
-    pseudonymization_fingerprint TEXT NOT NULL,
     config_json                  TEXT NOT NULL,
     accounts_json                TEXT NOT NULL DEFAULT '[]',
     notes                        TEXT
@@ -157,7 +158,6 @@ CREATE TABLE messages (
     post_author         TEXT,
     sender_type         TEXT,
     sender_peer_id      INTEGER,
-    sender_user_key     TEXT,
     via_bot_id          INTEGER,
     reply_to_msg_id     INTEGER,
     reply_to_top_id     INTEGER,
@@ -172,7 +172,7 @@ CREATE TABLE messages (
 );
 CREATE INDEX idx_messages_date ON messages (channel_id, date_utc);
 CREATE INDEX idx_messages_reply ON messages (channel_id, reply_to_msg_id);
-CREATE INDEX idx_messages_sender ON messages (sender_user_key);
+CREATE INDEX idx_messages_sender ON messages (sender_type, sender_peer_id);
 
 CREATE TABLE message_versions (
     channel_id    INTEGER NOT NULL,
@@ -234,8 +234,7 @@ CREATE TABLE message_forwards (
     message_id           INTEGER NOT NULL,
     from_peer_type       TEXT,
     from_peer_id         INTEGER,
-    from_user_key        TEXT,
-    from_name_key        TEXT,
+    from_name            TEXT,
     orig_post_id         INTEGER,
     orig_date_utc        TEXT,
     post_author          TEXT,
@@ -273,12 +272,16 @@ CREATE TABLE message_mentions (
     message_id INTEGER NOT NULL,
     position   INTEGER NOT NULL,
     kind       TEXT NOT NULL CHECK (kind IN ('username', 'user')),
-    value      TEXT NOT NULL,
+    username   TEXT,
+    user_id    INTEGER,
+    CHECK ((kind = 'username' AND username IS NOT NULL)
+        OR (kind = 'user' AND user_id IS NOT NULL)),
     PRIMARY KEY (channel_id, message_id, position),
     FOREIGN KEY (channel_id, message_id)
         REFERENCES messages (channel_id, message_id) ON DELETE CASCADE
 );
-CREATE INDEX idx_mentions_value ON message_mentions (kind, value);
+CREATE INDEX idx_mentions_username ON message_mentions (username);
+CREATE INDEX idx_mentions_user ON message_mentions (user_id);
 
 CREATE TABLE message_hashtags (
     channel_id INTEGER NOT NULL,

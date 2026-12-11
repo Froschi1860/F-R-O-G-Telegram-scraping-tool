@@ -10,7 +10,6 @@ from frog.collection.normalize import (
     NormalizedMessage,
     normalize_message,
 )
-from frog.collection.pseudonymize import Pseudonymizer
 from frog.storage import channels
 from frog.storage.database import Database
 from frog.storage.messages import due_rechecks, record_missing, record_observations
@@ -19,9 +18,9 @@ from tests.fakes import T0, make_message
 CHANNEL = 1001
 
 
-def _n(p: Pseudonymizer, *args, **kwargs) -> NormalizedMessage:  # type: ignore[no-untyped-def]
+def _n(*args, **kwargs) -> NormalizedMessage:  # type: ignore[no-untyped-def]
     return normalize_message(
-        make_message(*args, **kwargs).to_dict(), p, raw_format=RAW_FORMAT_TELETHON
+        make_message(*args, **kwargs).to_dict(), raw_format=RAW_FORMAT_TELETHON
     )
 
 
@@ -30,11 +29,10 @@ def _scalar(db: Database, sql: str, *params: object) -> object:
 
 
 def test_new_message_creates_version_snapshot_and_structures(
-    db: Database, pseudonymizer: Pseudonymizer, run_id: str
+    db: Database, run_id: str
 ) -> None:
     channels.ensure_channel(db, CHANNEL, T0)
     message = _n(
-        pseudonymizer,
         1,
         text="see https://example.org",
         views=10,
@@ -60,21 +58,19 @@ def test_new_message_creates_version_snapshot_and_structures(
     assert _scalar(db, "SELECT domain FROM message_urls") == "example.org"
 
 
-def test_refetch_adds_snapshot_but_no_version(
-    db: Database, pseudonymizer: Pseudonymizer, run_id: str
-) -> None:
+def test_refetch_adds_snapshot_but_no_version(db: Database, run_id: str) -> None:
     channels.ensure_channel(db, CHANNEL, T0)
     record_observations(
         db,
         CHANNEL,
-        [_n(pseudonymizer, 1, text="a", views=1)],
+        [_n(1, text="a", views=1)],
         run_id=run_id,
         observed_at=T0 + timedelta(hours=1),
     )
     stats = record_observations(
         db,
         CHANNEL,
-        [_n(pseudonymizer, 1, text="a", views=50)],
+        [_n(1, text="a", views=50)],
         run_id=None,
         observed_at=T0 + timedelta(days=2),
         recheck=True,
@@ -91,15 +87,13 @@ def test_refetch_adds_snapshot_but_no_version(
     assert _scalar(db, "SELECT last_seen_at FROM messages").startswith("2026-03-03")  # type: ignore[union-attr]
 
 
-def test_same_run_does_not_duplicate_snapshots(
-    db: Database, pseudonymizer: Pseudonymizer, run_id: str
-) -> None:
+def test_same_run_does_not_duplicate_snapshots(db: Database, run_id: str) -> None:
     channels.ensure_channel(db, CHANNEL, T0)
     for _ in range(2):
         record_observations(
             db,
             CHANNEL,
-            [_n(pseudonymizer, 1, views=1)],
+            [_n(1, views=1)],
             run_id=run_id,
             observed_at=T0 + timedelta(hours=1),
         )
@@ -107,17 +101,14 @@ def test_same_run_does_not_duplicate_snapshots(
 
 
 def test_edit_creates_new_version_event_and_updates_structures(
-    db: Database, pseudonymizer: Pseudonymizer, run_id: str
+    db: Database, run_id: str
 ) -> None:
     channels.ensure_channel(db, CHANNEL, T0)
-    original = _n(
-        pseudonymizer, 1, text="#old tag", entities=[types.MessageEntityHashtag(0, 4)]
-    )
+    original = _n(1, text="#old tag", entities=[types.MessageEntityHashtag(0, 4)])
     record_observations(
         db, CHANNEL, [original], run_id=run_id, observed_at=T0 + timedelta(hours=1)
     )
     edited = _n(
-        pseudonymizer,
         1,
         text="#new tag",
         entities=[types.MessageEntityHashtag(0, 4)],
@@ -156,21 +147,19 @@ def test_edit_creates_new_version_event_and_updates_structures(
     )
 
 
-def test_edit_date_alone_counts_as_edit(
-    db: Database, pseudonymizer: Pseudonymizer, run_id: str
-) -> None:
+def test_edit_date_alone_counts_as_edit(db: Database, run_id: str) -> None:
     channels.ensure_channel(db, CHANNEL, T0)
     record_observations(
         db,
         CHANNEL,
-        [_n(pseudonymizer, 1, text="x")],
+        [_n(1, text="x")],
         run_id=run_id,
         observed_at=T0 + timedelta(hours=1),
     )
     stats = record_observations(
         db,
         CHANNEL,
-        [_n(pseudonymizer, 1, text="x", edit_date=T0 + timedelta(hours=2))],
+        [_n(1, text="x", edit_date=T0 + timedelta(hours=2))],
         run_id=None,
         observed_at=T0 + timedelta(hours=3),
     )
@@ -179,21 +168,19 @@ def test_edit_date_alone_counts_as_edit(
     assert detail["content_changed"] is False
 
 
-def test_moderation_change_is_tracked_separately(
-    db: Database, pseudonymizer: Pseudonymizer, run_id: str
-) -> None:
+def test_moderation_change_is_tracked_separately(db: Database, run_id: str) -> None:
     channels.ensure_channel(db, CHANNEL, T0)
     record_observations(
         db,
         CHANNEL,
-        [_n(pseudonymizer, 1, text="x")],
+        [_n(1, text="x")],
         run_id=run_id,
         observed_at=T0 + timedelta(hours=1),
     )
     stats = record_observations(
         db,
         CHANNEL,
-        [_n(pseudonymizer, 1, text="x", restriction=[("all", "terms", "blocked")])],
+        [_n(1, text="x", restriction=[("all", "terms", "blocked")])],
         run_id=None,
         observed_at=T0 + timedelta(hours=2),
     )
@@ -201,14 +188,12 @@ def test_moderation_change_is_tracked_separately(
     assert _scalar(db, "SELECT event_type FROM message_events") == "moderation_changed"
 
 
-def test_deletion_and_reappearance(
-    db: Database, pseudonymizer: Pseudonymizer, run_id: str
-) -> None:
+def test_deletion_and_reappearance(db: Database, run_id: str) -> None:
     channels.ensure_channel(db, CHANNEL, T0)
     record_observations(
         db,
         CHANNEL,
-        [_n(pseudonymizer, 1), _n(pseudonymizer, 2)],
+        [_n(1), _n(2)],
         run_id=run_id,
         observed_at=T0 + timedelta(hours=1),
     )
@@ -230,7 +215,7 @@ def test_deletion_and_reappearance(
     stats = record_observations(
         db,
         CHANNEL,
-        [_n(pseudonymizer, 2)],
+        [_n(2)],
         run_id=None,
         observed_at=T0 + timedelta(days=3),
         recheck=True,
@@ -242,11 +227,9 @@ def test_deletion_and_reappearance(
     )
 
 
-def test_due_rechecks_follow_the_schedule(
-    db: Database, pseudonymizer: Pseudonymizer, run_id: str
-) -> None:
+def test_due_rechecks_follow_the_schedule(db: Database, run_id: str) -> None:
     channels.ensure_channel(db, CHANNEL, T0)
-    message = _n(pseudonymizer, 1, date=T0)
+    message = _n(1, date=T0)
     record_observations(
         db, CHANNEL, [message], run_id=run_id, observed_at=T0 + timedelta(minutes=5)
     )
@@ -279,13 +262,9 @@ def test_due_rechecks_follow_the_schedule(
     assert due(100) == [], "a late snapshot satisfies all earlier thresholds"
 
 
-def test_due_rechecks_skip_deleted_and_respect_limit(
-    db: Database, pseudonymizer: Pseudonymizer, run_id: str
-) -> None:
+def test_due_rechecks_skip_deleted_and_respect_limit(db: Database, run_id: str) -> None:
     channels.ensure_channel(db, CHANNEL, T0)
-    messages = [
-        _n(pseudonymizer, i, date=T0 + timedelta(minutes=i)) for i in range(1, 6)
-    ]
+    messages = [_n(i, date=T0 + timedelta(minutes=i)) for i in range(1, 6)]
     record_observations(
         db, CHANNEL, messages, run_id=run_id, observed_at=T0 + timedelta(hours=1)
     )
@@ -294,14 +273,12 @@ def test_due_rechecks_skip_deleted_and_respect_limit(
     assert due == [4, 3], "newest first, deleted messages excluded"
 
 
-def test_cascading_delete_cleans_everything(
-    db: Database, pseudonymizer: Pseudonymizer, run_id: str
-) -> None:
+def test_cascading_delete_cleans_everything(db: Database, run_id: str) -> None:
     channels.ensure_channel(db, CHANNEL, T0)
     record_observations(
         db,
         CHANNEL,
-        [_n(pseudonymizer, 1, text="findme")],
+        [_n(1, text="findme")],
         run_id=run_id,
         observed_at=T0 + timedelta(hours=1),
     )

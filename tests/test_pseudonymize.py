@@ -12,8 +12,6 @@ from frog.collection.pseudonymize import (
     Pseudonymizer,
     is_pseudonym,
 )
-from frog.storage.database import Database
-from frog.storage.settings import ensure_pseudonymization
 
 
 def test_pseudonyms_are_deterministic_and_key_dependent() -> None:
@@ -97,14 +95,3 @@ def test_legacy_type_keys_are_recognised() -> None:
     p = Pseudonymizer(b"k" * 32)
     legacy = {"type": "MessageFwdHeader", "from_id": None, "from_name": "Hidden Person"}
     assert p.scrub(legacy)["from_name"] == p.name("Hidden Person")
-
-
-def test_database_is_bound_to_one_key(tmp_path: Path) -> None:
-    db = Database(tmp_path / "frog.sqlite3")
-    try:
-        ensure_pseudonymization(db, Pseudonymizer(b"a" * 32))
-        ensure_pseudonymization(db, Pseudonymizer(b"a" * 32))
-        with pytest.raises(PseudonymizationKeyError):
-            ensure_pseudonymization(db, Pseudonymizer(b"b" * 32))
-    finally:
-        db.close()

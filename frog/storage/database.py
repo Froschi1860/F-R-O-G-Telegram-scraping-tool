@@ -165,7 +165,23 @@ class Database:
                 if migration.version > current:
                     self._apply(connection, migration)
                     applied.append(migration.version)
+            self._reject_prerelease_layout(connection)
             return applied
+
+    def _reject_prerelease_layout(self, connection: sqlite3.Connection) -> None:
+        """Refuse databases from the unreleased first Baustein-1 draft.
+
+        That draft pseudonymised user IDs at ingest (column ``sender_user_key``);
+        the data cannot be converted back to original identifiers.
+        """
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(messages)")}
+        if "sender_user_key" in columns:
+            raise MigrationError(
+                f"{self._path} was created by a pre-release FROG build that "
+                "pseudonymised user IDs during collection. Delete this file: on the "
+                "next start the v1.0 data are imported again from the untouched "
+                "f-r-o-g_data.db, now with original identifiers."
+            )
 
     @staticmethod
     def _apply(connection: sqlite3.Connection, migration: Migration) -> None:

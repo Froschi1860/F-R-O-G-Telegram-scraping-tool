@@ -1,25 +1,22 @@
-"""Pseudonymisation of personal identifiers (privacy by design, Art. 25 GDPR).
+"""Keyed pseudonymisation of personal identifiers.
 
-Concept
--------
-* Telegram user IDs are small, enumerable integers. A plain salted hash with a
-  known salt can be reversed by brute force over the ID space. FROG therefore
-  uses a **keyed hash** (HMAC-SHA256) with a secret 256-bit project key, which
-  is the "salt" in the sense of the research data management plan.
-* The key is stored **outside** the database in its own file. Sharing the
-  database without the key shares pseudonymised data only. Destroying the key
-  makes re-identification via FROG impossible (the data stays consistent,
-  i.e. the same user keeps the same pseudonym across the dataset).
-* The database stores only a fingerprint of the key. Opening a database with
-  a different key is refused, so pseudonyms never get mixed.
-* Pseudonyms are truncated to 80 bits (20 hex characters). Collisions are
+FROG stores original Telegram identifiers. This module is used when a
+researcher chooses to pseudonymise an export (see :mod:`frog.storage.privacy`)
+and to label the researcher's own collecting accounts in provenance logs.
+
+* Telegram user IDs are small, enumerable integers. A plain (salted) hash with
+  a known salt can be reversed by brute force over the ID space, so FROG uses
+  a **keyed hash** (HMAC-SHA256) with a secret 256-bit key.
+* Project key: stored in its own file, outside the database; repeated exports
+  yield identical pseudonyms. One-time key: random, never stored.
+* Pseudonyms are truncated to 80 bits (20 hex characters); collisions are
   negligible for any realistic Telegram corpus (birthday bound ~10^12).
 
-What gets pseudonymised: every integer under a ``user_id`` / ``inviter_id``
-key and every integer in a ``users`` list (this covers ``PeerUser``, mention
-entities, service actions and reaction or replier lists), hidden-sender names
-in forward headers, and contact cards shared as media (phone and name are
-removed). Channel and group IDs are public entities and are kept.
+:meth:`Pseudonymizer.scrub` replaces every integer under a ``user_id`` /
+``inviter_id`` key and in a ``users`` list (covering ``PeerUser``, mention
+entities, service actions, reaction and replier lists), hidden-sender names in
+forward headers, and removes phone and names from shared contact cards.
+Channel and group IDs are public entities and are kept.
 """
 
 from __future__ import annotations

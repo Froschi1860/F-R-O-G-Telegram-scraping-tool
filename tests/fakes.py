@@ -34,6 +34,7 @@ def make_message(
     edit_date: datetime | None = None,
     restriction: Sequence[tuple[str, str, str]] = (),
     replies_channel_id: int | None = None,
+    post_author: str | None = None,
 ) -> types.Message:
     """Build a real ``telethon.tl.types.Message``."""
     return types.Message(
@@ -61,6 +62,7 @@ def make_message(
             else None
         ),
         edit_date=edit_date,
+        post_author=post_author,
         reactions=(
             types.MessageReactions(
                 results=[

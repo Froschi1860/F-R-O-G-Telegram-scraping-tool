@@ -41,13 +41,10 @@ def test_channel_meta_roundtrip(db: Database) -> None:
     assert copy.as_dict() == loaded.as_dict()
 
 
-def test_compat_messages_and_deletion(
-    db: Database, pseudonymizer: Pseudonymizer, run_id: str
-) -> None:
+def test_compat_messages_and_deletion(db: Database, run_id: str) -> None:
     channels.ensure_channel(db, 7, T0)
     message = normalize_message(
         make_message(1, channel_id=7, text="hello", views=3).to_dict(),
-        pseudonymizer,
         raw_format=RAW_FORMAT_TELETHON,
     )
     record_observations(
@@ -89,7 +86,6 @@ def test_run_lifecycle_and_methods_summary(
         db,
         run_type="scrape",
         config={"recheck_days": [1, 7, 30], "start_date": T0.date()},
-        pseudonymization_fingerprint=pseudonymizer.fingerprint,
         seeds=["@a", "@b"],
         accounts=[
             pseudonymizer.account("+49 151 000"),
@@ -155,7 +151,7 @@ def test_run_lifecycle_and_methods_summary(
     assert "3 channel reference(s)" in text
     assert "2 channel(s) were processed (1 completed, 1 private)" in text
     assert "10 new messages" in text and "1 edits" in text
-    assert pseudonymizer.fingerprint in text
+    assert "Identifiers were stored as delivered by Telegram" in text
     with pytest.raises(KeyError):
         run_summary(db, "missing")
 
@@ -169,9 +165,15 @@ def test_environment_info() -> None:
 
 def test_invalid_run_arguments(db: Database, pseudonymizer: Pseudonymizer) -> None:
     with pytest.raises(ValueError):
-        start_run(db, run_type="magic", config={}, pseudonymization_fingerprint="x")
+        start_run(
+            db,
+            run_type="magic",
+            config={},
+        )
     run_id = start_run(
-        db, run_type="recheck", config={}, pseudonymization_fingerprint="x"
+        db,
+        run_type="recheck",
+        config={},
     )
     with pytest.raises(ValueError):
         finish_run(db, run_id, status="running")

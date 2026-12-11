@@ -4,8 +4,9 @@ The Flask views, the exporter and the name-ID mapper keep their existing
 behaviour; only the backend changed. Differences to v1.0:
 
 * ``ChannelMeta.last_access()`` is an ISO-8601 UTC string.
-* ``channel_users`` contains pseudonyms (``u_…``) instead of user IDs.
 * Exported messages carry additional ``frog_*`` provenance fields.
+* Exports can optionally be pseudonymised (:class:`ExportPrivacy`); the
+  database itself always keeps the original identifiers.
 * The ``date`` field is converted from UTC to :data:`EXPORT_TIMEZONE` only
   here, at export time (default ``Europe/Berlin``, as in v1.0).
 """
@@ -27,6 +28,7 @@ from frog.collection.timeutil import (
 )
 from frog.storage import channels as channel_store
 from frog.storage.database import Database
+from frog.storage.privacy import ExportPrivacy
 
 EXPORT_TIMEZONE = "Europe/Berlin"
 
@@ -40,7 +42,7 @@ class ChannelMeta:
         last_msg_id: int = 0,
         accessible: bool = True,
         last_access: str = "",
-        channel_users: list[str] | None = None,
+        channel_users: list[Any] | None = None,
         queried_meta: dict[str, Any] | None = None,
     ) -> None:
         if queried_meta is not None:
@@ -84,8 +86,8 @@ class ChannelMeta:
     def set_last_access(self, date: _time.struct_time) -> None:
         self._last_access = to_utc_iso(struct_time_to_utc(date))
 
-    def update_channel_users(self, new_users: list[str]) -> None:
-        self._channel_users = sorted(set(self._channel_users) | set(new_users))
+    def update_channel_users(self, new_users: list[Any]) -> None:
+        self._channel_users = sorted(set(self._channel_users) | set(new_users), key=str)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -101,15 +103,19 @@ def channel_is_known(db: Database, channel_id: int) -> bool:
     return channel_store.channel_exists(db, channel_id)
 
 
-def query_meta_data(db: Database, channel_id: int) -> ChannelMeta | None:
+def query_meta_data(
+    db: Database, channel_id: int, privacy: ExportPrivacy | None = None
+) -> ChannelMeta | None:
     record = channel_store.get_channel(db, channel_id)
     if record is None:
         return None
+    privacy = privacy or ExportPrivacy.disabled()
     users = [
-        str(row[0])
+        privacy.user(row[0])
         for row in db.connection().execute(
-            "SELECT DISTINCT sender_user_key FROM messages WHERE channel_id = ? "
-            "AND sender_user_key IS NOT NULL ORDER BY sender_user_key",
+            "SELECT DISTINCT sender_peer_id FROM messages WHERE channel_id = ? "
+            "AND sender_type = 'user' AND sender_peer_id IS NOT NULL "
+            "ORDER BY sender_peer_id",
             (channel_id,),
         )
     ]
@@ -161,8 +167,8 @@ def include_type_in_msg_headers(msg: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _legacy_message(row: Any) -> dict[str, Any]:
-    raw: dict[str, Any] = json.loads(row["raw_json"])
+def _legacy_message(row: Any, privacy: ExportPrivacy) -> dict[str, Any]:
+    raw: dict[str, Any] = privacy.raw(json.loads(row["raw_json"]))
     if row["raw_format"] == RAW_FORMAT_TELETHON:
         raw = include_type_in_msg_headers(raw)
     raw["date"] = to_timezone_iso(row["date_utc"], EXPORT_TIMEZONE)
@@ -189,19 +195,25 @@ def _message_rows(db: Database, channel_id: int) -> list[Any]:
     )
 
 
-def query_msgs(db: Database, channel_id: int) -> dict[str, dict[str, Any]] | None:
+def query_msgs(
+    db: Database, channel_id: int, privacy: ExportPrivacy | None = None
+) -> dict[str, dict[str, Any]] | None:
     if not channel_store.channel_exists(db, channel_id):
         return None
+    privacy = privacy or ExportPrivacy.disabled()
     return {
-        str(row["message_id"]): _legacy_message(row)
+        str(row["message_id"]): _legacy_message(row, privacy)
         for row in _message_rows(db, channel_id)
     }
 
 
-def query_msgs_as_list(db: Database, channel_id: int) -> list[dict[str, Any]] | None:
+def query_msgs_as_list(
+    db: Database, channel_id: int, privacy: ExportPrivacy | None = None
+) -> list[dict[str, Any]] | None:
     if not channel_store.channel_exists(db, channel_id):
         return None
-    return [_legacy_message(row) for row in _message_rows(db, channel_id)]
+    privacy = privacy or ExportPrivacy.disabled()
+    return [_legacy_message(row, privacy) for row in _message_rows(db, channel_id)]
 
 
 def delete_msgs(db: Database, channel_id: int) -> bool:

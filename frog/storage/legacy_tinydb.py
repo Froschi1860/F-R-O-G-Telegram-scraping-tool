@@ -4,7 +4,7 @@ The legacy file is only read, never modified. An import is identified by the
 SHA-256 of the file and is never repeated. Run manually with::
 
     python -m frog.storage.legacy_tinydb AppData/storage/f-r-o-g_data.db \\
-        AppData/storage/frog.sqlite3 AppData/storage/pseudonymization.key
+        AppData/storage/frog.sqlite3
 
 Measurement caveat: FROG v1.0 did not record when a message was retrieved,
 only the channel's ``last_access``. Imported engagement values are therefore
@@ -32,13 +32,11 @@ from frog.collection.normalize import (
     NormalizedMessage,
     normalize_message,
 )
-from frog.collection.pseudonymize import Pseudonymizer
 from frog.collection.timeutil import UTC, parse_legacy_last_access, to_utc_iso, utc_now
 from frog.storage import channels as channel_store
 from frog.storage.database import Database
 from frog.storage.messages import IngestStats, record_observations
 from frog.storage.runs import finish_run, start_run
-from frog.storage.settings import ensure_pseudonymization
 
 BATCH_SIZE = 1000
 MAX_WARNINGS = 200
@@ -82,14 +80,12 @@ def _previous_import(db: Database, path: Path) -> str | None:
 
 def import_legacy_tinydb(
     db: Database,
-    pseudonymizer: Pseudonymizer,
     source_path: str | os.PathLike[str],
     *,
     clock: Callable[[], datetime] = utc_now,
 ) -> LegacyImportReport:
     """Import a FROG v1.0 ``f-r-o-g_data.db`` file (idempotent)."""
     path = Path(source_path).resolve()
-    ensure_pseudonymization(db, pseudonymizer)
     known_hash = _previous_import(db, path)
     if known_hash is not None:
         return LegacyImportReport(str(path), known_hash, already_imported=True)
@@ -131,7 +127,6 @@ def import_legacy_tinydb(
                 "source_format": "TinyDB JSON written by F-R-O-G v1.0",
                 "timing_quality": "legacy_upper_bound",
             },
-            pseudonymization_fingerprint=pseudonymizer.fingerprint,
             seeds=seeds,
             started_at=clock(),
             notes="Import of FROG v1.0 data; observation times are upper bounds.",
@@ -163,9 +158,7 @@ def import_legacy_tinydb(
                     if not isinstance(raw, Mapping):
                         raise MessageNormalizationError("not an object")
                     normalized.append(
-                        normalize_message(
-                            raw, pseudonymizer, raw_format=RAW_FORMAT_LEGACY
-                        )
+                        normalize_message(raw, raw_format=RAW_FORMAT_LEGACY)
                     )
                 except (MessageNormalizationError, ValueError, TypeError) as exc:
                     skipped += 1
@@ -258,15 +251,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("source", type=Path, help="f-r-o-g_data.db (TinyDB JSON)")
     parser.add_argument("target", type=Path, help="target SQLite database")
-    parser.add_argument(
-        "key", type=Path, help="pseudonymisation key file (created if missing)"
-    )
     args = parser.parse_args(argv)
     db = Database(args.target)
     try:
-        report = import_legacy_tinydb(
-            db, Pseudonymizer.load_or_create(args.key), args.source
-        )
+        report = import_legacy_tinydb(db, args.source)
     finally:
         db.close()
     if report.already_imported:

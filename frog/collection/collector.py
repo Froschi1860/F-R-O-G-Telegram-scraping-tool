@@ -28,7 +28,6 @@ from frog.collection.normalize import (
     normalize_message,
     tl_kind,
 )
-from frog.collection.pseudonymize import Pseudonymizer
 from frog.collection.timeutil import day_bounds_utc, ensure_utc, utc_now
 from frog.storage import channels as channel_store
 from frog.storage.database import Database
@@ -113,7 +112,7 @@ class ChannelCollectionResult:
 
 
 def _normalize_batch(
-    batch: Sequence[Any], pseudonymizer: Pseudonymizer
+    batch: Sequence[Any],
 ) -> tuple[list[NormalizedMessage], int]:
     normalized: list[NormalizedMessage] = []
     skipped = 0
@@ -124,9 +123,7 @@ def _normalize_batch(
         if tl_kind(raw) == "MessageEmpty":
             continue
         try:
-            normalized.append(
-                normalize_message(raw, pseudonymizer, raw_format=RAW_FORMAT_TELETHON)
-            )
+            normalized.append(normalize_message(raw, raw_format=RAW_FORMAT_TELETHON))
         except MessageNormalizationError:
             skipped += 1
     return normalized, skipped
@@ -135,7 +132,6 @@ def _normalize_batch(
 async def collect_channel(
     *,
     db: Database,
-    pseudonymizer: Pseudonymizer,
     client: MessageClient,
     channel_id: int,
     run_id: str,
@@ -177,7 +173,6 @@ async def collect_channel(
         )
         observed_ids = await _fetch_new(
             db,
-            pseudonymizer,
             client,
             entity,
             channel_id,
@@ -191,7 +186,6 @@ async def collect_channel(
         if result.stop_reason != "aborted":
             await _recheck(
                 db,
-                pseudonymizer,
                 client,
                 entity,
                 channel_id,
@@ -257,7 +251,6 @@ def _finish(
 
 async def _fetch_new(
     db: Database,
-    pseudonymizer: Pseudonymizer,
     client: MessageClient,
     entity: Any,
     channel_id: int,
@@ -306,7 +299,7 @@ async def _fetch_new(
             messages = kept
         if config.max_messages:
             messages = messages[: max(config.max_messages - fetched, 0)]
-        normalized, skipped = _normalize_batch(messages, pseudonymizer)
+        normalized, skipped = _normalize_batch(messages)
         result.skipped += skipped
         if normalized:
             result.stats.merge(
@@ -330,7 +323,6 @@ async def _fetch_new(
 
 async def _recheck(
     db: Database,
-    pseudonymizer: Pseudonymizer,
     client: MessageClient,
     entity: Any,
     channel_id: int,
@@ -370,7 +362,7 @@ async def _recheck(
                 missing.append(message_id)
             else:
                 found.append(message)
-        normalized, skipped = _normalize_batch(found, pseudonymizer)
+        normalized, skipped = _normalize_batch(found)
         result.skipped += skipped
         if normalized:
             result.stats.merge(
