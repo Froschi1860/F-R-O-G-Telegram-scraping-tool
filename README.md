@@ -29,6 +29,18 @@
 5. Export Name-ID-Mappings as CSV file
 6. Display messages of a channel
 
+#### New in 1.1 (in development, see [docs/baustein-1.md](docs/baustein-1.md))
+1. SQLite research database (WAL, full-text search) replacing TinyDB for channel data; automatic one-time import of existing v1.0 data
+2. All timestamps stored in UTC; conversion only on export
+3. Engagement (views, forwards, replies, reactions) stored as time-stamped snapshots with scheduled re-checks (default 1, 7 and 30 days after publication)
+4. Detection of edits (full version history), deletions and platform moderation changes
+5. Network structures stored per message: forward origins, mentions, URLs/domains, Telegram links, hashtags, replies
+6. Provenance log per scraper job (configuration, software versions, seeds, per-channel outcomes) and a generated methods paragraph
+7. Original Telegram identifiers are stored; pseudonymisation of user IDs is an export option (project key or one-time key) with a detailed explanation in the Data View
+8. Research dataset export: all tables as CSV with manifest and README
+9. Account and channel variables (bot, premium, verified, scam/fake, deleted, restricted, language, online status, member counts, …) from the profiles Telegram sends with every message batch, versioned over time and without extra API requests
+10. Ephemerality: monitoring mode (GUI and `python -m frog monitor` for servers), re-checks after hours, ID-gap completeness and collection-lag report, reconstruction of deleted messages from forwarded copies (opt-in export), self-destruct timers separated from deletions, channel accessibility history, media metadata always and optional media download
+
 #### Ideas for future
 1. Add customization options for outputs (placeholders in .csv files, timezones for message timestamps)
 2. "Lightweight" scraping to limit necessary storage => Not all message fields are saved

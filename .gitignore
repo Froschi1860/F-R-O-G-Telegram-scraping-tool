@@ -1,3 +1,13 @@
+# Never commit research data, keys or local app data
+AppData/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.key
+PSEUDONYMIZATION_NOTICE.md
+frog_dataset_*/
+frog/_build_info.py
+
 # Do not version control old project code
 old_code
 credentials.py

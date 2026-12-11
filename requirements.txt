@@ -1,6 +1,9 @@
 # Application
-telethon
-pytz
+# Telethon moved from GitHub to Codeberg (GitHub repo archived 2026-02-21);
+# releases are still published on PyPI. Pinned for reproducible collections.
+telethon==1.46.0
+# IANA time zone database for zoneinfo (required on Windows)
+tzdata
 pywebview
 flask
 flask[async]

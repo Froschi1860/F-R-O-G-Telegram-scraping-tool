@@ -424,59 +424,186 @@ button {}
   border-radius: 2%;
 }
 
-.jumping-frog {
-  width: 80vw;
-  height: 50px;
-  animation: frog 10s ease infinite;
+/* Live job banner with the fly-catching frog --------------------------- */
+
+.job-banner {
+  background-color: #dfffb2;
+  width: 90vw;
+  margin: 0.5rem auto;
+  padding: 0.5rem 1rem 0.75rem;
+  border-radius: 8px;
+  box-sizing: border-box;
 }
 
-.frog-icon {
-  height: 25px;
-  width: 25px;
+.job-banner[hidden] {
+  display: none;
 }
 
-@keyframes frog {
-  0% {
-    transform: translate(0%, 100%);
-  }
+.frog-scene {
+  display: block;
+  width: 100%;
+  height: 130px;
+}
 
-  10% {
-    transform: translate(10%, 50%);
-  }
+.job-text {
+  text-align: center;
+}
 
-  20% {
-    transform: translate(20%, 0%);
-  }
+.job-title {
+  font-weight: bold;
+  margin: 0.25rem 0;
+}
 
-  30% {
-    transform: translate(30%, 50%);
-  }
+.job-summary,
+.job-live {
+  margin: 0.25rem 0;
+  font-size: 0.9rem;
+}
 
-  40% {
-    transform: translate(40%, 100%);
-  }
+.job-live {
+  color: #44523a;
+}
 
-  50% {
-    transform: translate(50%, 50%);
-  }
+.job-bar {
+  height: 8px;
+  max-width: 600px;
+  margin: 0.4rem auto;
+  background: #f6ffe9;
+  border: 1px solid #9cc46a;
+  border-radius: 4px;
+  overflow: hidden;
+}
 
-  60% {
-    transform: translate(60%, 0%);
-  }
+.job-bar-fill {
+  height: 100%;
+  width: 0;
+  background: #4f9e3d;
+  transition: width 0.6s ease;
+}
 
-  70% {
-    transform: translate(70%, 50%);
-  }
+.job-dismiss {
+  margin-top: 0.25rem;
+}
 
-  80% {
-    transform: translate(80%, 100%);
-  }
+/* Fly-catching cycle: 4.2 s. Tongue shoots out 42-48 %, pulls back 48-60 %. */
+.frog-scene .tongue-body,
+.frog-scene .tongue-tip,
+.frog-scene .fly-caught,
+.frog-scene .fly-escape {
+  visibility: hidden;
+}
 
-  90% {
-    transform: translate(90%, 50%);
-  }
+.job-banner.is-running .tongue-body,
+.job-banner.is-running .tongue-tip,
+.job-banner.is-running .fly-caught,
+.job-banner.is-running .fly-escape {
+  visibility: visible;
+}
 
-  100% {
-    transform: translate(100%, 0%);
+.job-banner.is-running .tongue-body {
+  transform-box: view-box;
+  transform-origin: 0 0;
+  animation: tongue-body 4.2s infinite;
+}
+
+.job-banner.is-running .tongue-tip {
+  animation: tongue-tip 4.2s infinite;
+}
+
+@keyframes tongue-body {
+  0%, 42% { transform: scaleX(0); animation-timing-function: ease-out; }
+  48% { transform: scaleX(1); animation-timing-function: ease-in; }
+  60%, 100% { transform: scaleX(0); }
+}
+
+@keyframes tongue-tip {
+  0%, 42% { transform: translateX(-278px); opacity: 0; animation-timing-function: ease-out; }
+  42.1% { opacity: 1; }
+  48% { transform: translateX(0); animation-timing-function: ease-in; }
+  59.9% { opacity: 1; }
+  60%, 100% { transform: translateX(-278px); opacity: 0; }
+}
+
+.job-banner.is-running .fly-caught {
+  animation: fly-caught 4.2s infinite;
+}
+
+@keyframes fly-caught {
+  0% { transform: translate(860px, 40px); opacity: 1; animation-timing-function: ease-in-out; }
+  12% { transform: translate(760px, 72px); animation-timing-function: ease-in-out; }
+  24% { transform: translate(665px, 34px); animation-timing-function: ease-in-out; }
+  36% { transform: translate(560px, 74px); animation-timing-function: ease-in-out; }
+  42% { transform: translate(515px, 56px); }
+  48% { transform: translate(470px, 62px) rotate(0deg); animation-timing-function: ease-in; }
+  59.9% { transform: translate(194px, 95px) rotate(-25deg); opacity: 1; }
+  60%, 100% { transform: translate(194px, 95px); opacity: 0; }
+}
+
+.job-banner.is-running .fly-escape {
+  animation: fly-escape 6.3s linear infinite;
+  animation-delay: -2s;
+}
+
+@keyframes fly-escape {
+  0% { transform: translate(860px, 22px) scale(0.7); }
+  25% { transform: translate(600px, 34px) scale(0.7); }
+  50% { transform: translate(380px, 16px) scale(0.7); }
+  75% { transform: translate(150px, 30px) scale(0.7); }
+  100% { transform: translate(-60px, 18px) scale(0.7); }
+}
+
+.frog-scene .fly-wings {
+  fill: rgba(190, 220, 255, 0.65);
+  stroke: #7f8a94;
+  stroke-width: 0.8;
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+
+.job-banner.is-running .fly-wings {
+  animation: flap 0.16s ease-in-out infinite alternate;
+}
+
+@keyframes flap {
+  from { transform: scaleY(1); }
+  to { transform: scaleY(0.35); }
+}
+
+.job-banner.is-running .frog-belly {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: gulp 4.2s infinite;
+}
+
+@keyframes gulp {
+  0%, 60% { transform: scale(1); }
+  64% { transform: scale(1.12, 1.18); }
+  70%, 100% { transform: scale(1); }
+}
+
+.job-banner.is-running .frog-pupils {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: watch 4.2s infinite;
+}
+
+/* The frog keeps an eye on the incoming fly, then blinks. */
+@keyframes watch {
+  0% { transform: translate(2px, -1px); }
+  40% { transform: translate(2px, 0); }
+  80% { transform: translate(0, 0) scaleY(1); }
+  83% { transform: scaleY(0.1); }
+  86%, 100% { transform: translate(2px, -1px) scaleY(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .job-banner.is-running * {
+    animation: none !important;
+  }
+  .job-banner .tongue-body,
+  .job-banner .tongue-tip,
+  .job-banner .fly-caught,
+  .job-banner .fly-escape {
+    visibility: hidden !important;
   }
 }

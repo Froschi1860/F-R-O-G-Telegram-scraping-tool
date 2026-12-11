@@ -6,6 +6,54 @@
     <section class="content-container">
       <h3>Scraper configuration</h3>
       {% include 'scraper-config.html' %}
+      <h3>Measurement settings</h3>
+      <section class="flex-column content-card">
+        <div class="clearfix">
+          <label for="cfg-recheck-hours">Re-check messages after (hours, comma-separated)</label>
+          <input type="text" id="cfg-recheck-hours" class="float-right" value="1, 6, 24, 168, 720">
+          <p>Each re-check stores engagement and detects edits and deletions. 168 h = 7 days, 720 h = 30 days.</p>
+        </div>
+        <div class="clearfix">
+          <label for="cfg-full-recheck">Re-check every stored message on each run (complete deletion audit, slower)</label>
+          <input type="checkbox" id="cfg-full-recheck">
+        </div>
+        <div class="clearfix">
+          <label for="cfg-collect-profiles">Store profiles of users, groups and channels (no extra requests)</label>
+          <input type="checkbox" id="cfg-collect-profiles" checked>
+        </div>
+        <fieldset>
+          <legend>Media</legend>
+          <div>
+            <input type="checkbox" id="cfg-media-download">
+            <label for="cfg-media-download">Download media files (metadata is always stored)</label>
+          </div>
+          <div id="cfg-media-types">
+            {% for category in media_categories %}
+            <span>
+              <input type="checkbox" class="cfg-media-type" id="media-{{ category }}" value="{{ category }}">
+              <label for="media-{{ category }}">{{ category }}</label>
+            </span>
+            {% endfor %}
+          </div>
+          <div>
+            <label for="cfg-media-max-mb">Maximum file size (MB)</label>
+            <input type="number" id="cfg-media-max-mb" min="1" value="20">
+          </div>
+          <details>
+            <summary>Media: what is stored, and legal caution</summary>
+            {% for section in media_sections %}
+            <h4>{{ section.title }}</h4>
+            <ul>
+              {% for item in section.items %}
+              <li>{{ item }}</li>
+              {% endfor %}
+            </ul>
+            {% endfor %}
+          </details>
+        </fieldset>
+        <button id="update-measurement-cfg">Save measurement settings</button>
+        <p id="measurement-cfg-response"></p>
+      </section>
     </section>
     <section class="flex-column content-container">
       <h3>Scrape Telegram channels</h3>
@@ -26,6 +74,23 @@
         <button id="btn-add-to-scraper-queue">Add to running scraper</button>
         <button id="btn-start-scraper-multi">Start new scraper job</button>
         <p id="scraper-res-multi"></p>
+      </section>
+      <h3>Monitoring</h3>
+      <section class="content-card">
+        <p>
+          Repeats the job for the channels in the list above every N minutes while
+          FROG is open. Messages are captured soon after publication and re-checked
+          after the configured hours, so later deletions and edits are detected.
+          For monitoring over days or weeks without the window open, use
+          <code>python -m frog monitor</code> on a server.
+        </p>
+        <div>
+          <label for="monitor-interval">Interval (minutes)</label>
+          <input type="number" id="monitor-interval" min="1" step="1" value="30">
+        </div>
+        <button id="btn-start-monitor">Start monitoring</button>
+        <button id="btn-stop-monitor">Stop monitoring</button>
+        <p id="monitor-status" class="response-field"></p>
       </section>
     </section>
     <!-- <section class="flex-column content-container">
@@ -49,4 +114,5 @@
   </article>
 </main>
 <script type="module" src="{{ url_for('static', filename='scraper.js') }}"></script>
+<script type="module" src="{{ url_for('static', filename='measurementConfig.js') }}"></script>
 {% endblock %}

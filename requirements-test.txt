@@ -1,0 +1,5 @@
+# Minimal dependencies for the automated tests (no GUI stack needed).
+telethon==1.46.0
+tzdata
+pytest>=8
+mypy>=1.10

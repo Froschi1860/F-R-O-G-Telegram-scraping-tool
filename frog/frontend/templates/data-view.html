@@ -3,6 +3,74 @@
 <main>
   <h2>Data view</h2>
   <article class="flex-row">
+    <section id="export-privacy-section" class="flex-column content-container-wide">
+      <h3>Pseudonymisation of exports</h3>
+      <section class="content-card">
+        <p>
+          Your local database always keeps the original Telegram identifiers.
+          You decide for each export whether user identifiers are pseudonymised.
+          This setting applies to every export on this page.
+        </p>
+        <div>
+          <input type="checkbox" id="export-pseudonymize" name="export-pseudonymize">
+          <label for="export-pseudonymize">Pseudonymise user identifiers in exports</label>
+        </div>
+        <fieldset id="export-key-mode" disabled>
+          <legend>Key</legend>
+          <div>
+            <input type="radio" name="export-key-mode" id="key-mode-project" value="project" checked>
+            <label for="key-mode-project">Project key: identical pseudonyms in every export (exports can be joined)</label>
+          </div>
+          <div>
+            <input type="radio" name="export-key-mode" id="key-mode-one-time" value="one_time">
+            <label for="key-mode-one-time">One-time key: new pseudonyms for this export, irreversible (not linkable)</label>
+          </div>
+        </fieldset>
+        <p id="export-privacy-state" class="response-field"></p>
+        <details>
+          <summary>What exactly happens? Please read before you share or publish data.</summary>
+          {% for section in privacy_sections %}
+          <h4>{{ section.title }}</h4>
+          <ul>
+            {% for item in section.items %}
+            <li>{{ item }}</li>
+            {% endfor %}
+          </ul>
+          {% endfor %}
+        </details>
+      </section>
+    </section>
+    <section id="export-dataset-section" class="flex-column content-container">
+      <h3>Research dataset</h3>
+      <section class="content-card">
+        <p>
+          Exports all tables (messages, versions, engagement snapshots, events,
+          forwards, URLs, mentions, hashtags, provenance) as CSV into a new folder,
+          together with a manifest and a README. Timestamps are UTC.
+        </p>
+        <div>
+          <input type="checkbox" id="export-include-reconstructions">
+          <label for="export-include-reconstructions">Include reconstructed messages (forwarded copies of deleted messages)</label>
+        </div>
+        <div>
+          <input type="checkbox" id="export-redact-deleted">
+          <label for="export-redact-deleted">Redact content of messages deleted or expired after collection</label>
+        </div>
+        <details>
+          <summary>Deleted messages: what do these options do?</summary>
+          {% for section in deletion_sections %}
+          <h4>{{ section.title }}</h4>
+          <ul>
+            {% for item in section.items %}
+            <li>{{ item }}</li>
+            {% endfor %}
+          </ul>
+          {% endfor %}
+        </details>
+        <button id="export-dataset-btn">Export research dataset</button>
+        <p id="export-dataset-info"></p>
+      </section>
+    </section>
     <section class="flex-column content-container">
       <h3>Name-ID-Mappings</h3>
       <section class="content-card">
@@ -60,6 +128,7 @@
       <div id="modal-content"></div>
     </div>
   </div>
+  <script type="module" src="{{ url_for('static', filename='exportPrivacy.js') }}"></script>
   <script type="module" src="{{ url_for('static', filename='dataView.js') }}"></script>
 </main>
 {% endblock %}

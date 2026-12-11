@@ -1,6 +1,7 @@
 import { activateBtn, deactivateBtn, displayElement, hideElement, openModal } from "./util.js"
 import { apiGet, apiPost } from "./api.js"
 import { allKnownChannelIds } from "./index.js"
+import { getExportPrivacy, privacyQuery, describePrivacy } from "./exportPrivacy.js"
 
 let msgs = []
 
@@ -18,7 +19,8 @@ const handleExportAllBtnClick = async e => {
   let body = {
     "channel_ids": allKnownChannelIds,
     "filetype": filetype,
-    "include_meta": includeMeta
+    "include_meta": includeMeta,
+    ...getExportPrivacy()
   }
   let res = await apiPost(url, body)
   if (res.status === 400) {
@@ -48,7 +50,7 @@ const handleExportAllBtnClick = async e => {
     return
   }
   if (res.status === 201) {
-    responseField.innerHTML = `Success. Not found: ${res["not_found"]}; Output path: ${res["path"]}; Written:<ul>`
+    responseField.innerHTML = `Success. ${describePrivacy(res["pseudonymized"], res["key_mode"])} Not found: ${res["not_found"]}; Output path: ${res["path"]}; Written:<ul>`
     res["written"].forEach(el => responseField.innerHTML += `<li>${el}</li>`)
     responseField.innerHTML += "</ul>"
     activateBtn("export-all-json", handleExportAllBtnClick, "As JSON")
@@ -76,6 +78,7 @@ const handleExportBtnClick = async e => {
   let url = `/data/export-msgs?channel_id=${channelId}&filetype=`
   if (e.target.id === "export-csv") url += "csv"
   if (e.target.id === "export-json") url += "json"
+  url += privacyQuery()
   responseField.innerHTML = "Exporting data..."
   let res = await apiGet(url)
   if (res.status === 300) {
@@ -113,7 +116,7 @@ const handleExportBtnClick = async e => {
     return
   }
   if (res.status === 200) {
-    responseField.innerHTML = `Export successful. Output directory: ${res.path}`
+    responseField.innerHTML = `Export successful. ${describePrivacy(res.pseudonymized, res.key_mode)} Output directory: ${res.path}`
     activateBtn("export-csv", handleExportBtnClick, "Export messages as CSV")
     activateBtn("export-json", handleExportBtnClick, "Export messages as JSON")
     return
