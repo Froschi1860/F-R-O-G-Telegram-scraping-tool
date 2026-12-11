@@ -248,3 +248,53 @@ Ohne `--apply` wird nur die Vorschau ausgegeben.
 * `messages.content_erased_at`
 * `message_media.download_status` kann `erased` sein
 * `data_management_log` (Aktion, Parameter ohne Klar-IDs, Zeitpunkt, betroffene Zeilen, Version, Notiz)
+
+## 9. Anmeldung mit Zwei-Schritt-Bestätigung, sichere Zugangsdaten (Patch 0012)
+
+### Anmeldung
+
+Die Anmeldung läuft jetzt Schritt für Schritt und pro Konto getrennt:
+
+1. **Authorize** auf der Credentials-Seite fordert einen Code an. Die Seite
+   zeigt, **wo** Telegram ihn hingeschickt hat (meist in der Telegram-App im Chat
+   „Telegram“, sonst per SMS) und wie „Send a new code“ ihn als Nächstes schickt.
+2. Code eingeben. Führende Nullen bleiben erhalten. Bei einem falschen Code
+   bleibt die Seite im Code-Schritt und sagt das; ein abgelaufener Code wird als
+   solcher gemeldet.
+3. Hat das Konto die **Zwei-Schritt-Bestätigung** (Cloud-Passwort), folgt ein
+   Passwortfeld mit dem in Telegram hinterlegten Hinweis. Das Passwort geht nur
+   an Telegram und wird nicht gespeichert. (In v1.0 blieb die Anmeldung solcher
+   Konten hängen, weil Telethon das Passwort auf einer nicht vorhandenen Konsole
+   abfragte.)
+4. Danach ist das Konto für den Scraper freigegeben.
+
+Neu angeforderte Codes ersetzen ältere Versuche, statt parallel weiterzulaufen.
+Damit kann eine alte Anfrage keine Fehlermeldung „falscher Code“ mehr erzeugen,
+während die Anmeldung längst geklappt hat. Fehler werden in Worten erklärt
+(Telefonnummer im falschen Format, API-ID/Hash ungültig, Wartezeit von Telegram
+mit Dauer, Zeitüberschreitung). Wartezeiten werden auch für den Scraper
+vermerkt. Unbenutzte Anmeldeversuche verfallen nach 15 Minuten.
+
+### API-Hash im Anmeldeinformationsspeicher des Systems
+
+Der API-Hash liegt jetzt in der **Windows-Anmeldeinformationsverwaltung**
+(macOS: Schlüsselbund; Linux: Secret Service) und ist dort durch die
+Windows-Anmeldung geschützt. v1.0 hat ihn in einer Datei gespeichert, deren
+Schlüssel im Quellcode steht. Vorhandene Zugangsdaten werden beim Start
+automatisch umgezogen. Die Liste der Zugangsdaten zeigt nur noch die letzten vier
+Zeichen und wo der Hash liegt. Gibt es keinen solchen Speicher (z. B. Linux-Server
+ohne Desktop), bleibt der Hash wie bisher in der Datei; die Seite weist darauf hin.
+
+### Löschen von Zugangsdaten
+
+„Delete“ beendet die Sitzung jetzt auch bei Telegram (sie verschwindet unter
+*Einstellungen → Geräte*) und löscht die lokale `.session`-Datei sowie den Hash im
+Anmeldeinformationsspeicher.
+
+**Wichtig:** Die `.session`-Dateien in `AppData/auth` geben vollen Zugriff auf das
+Telegram-Konto. Sie bleiben Dateien, weil Telethon darin die Zuordnung von
+Kanal-IDs speichert. Den Ordner wie ein Passwort schützen (Festplattenverschlüsselung,
+nicht in Cloud-Ordner oder geteilte Laufwerke legen).
+
+Neue Abhängigkeit: `keyring` (in `requirements.txt`). Nach dem Einspielen einmal
+`pip install -r requirements.txt` ausführen.

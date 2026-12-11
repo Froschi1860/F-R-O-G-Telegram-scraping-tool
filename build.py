@@ -39,6 +39,13 @@ def check_requirements() -> None:
             "The 'tzdata' package is missing (needed for time zones in the "
             "executable). Run: pip install -r requirements.txt"
         ) from exc
+    try:
+        import keyring  # noqa: F401
+    except ImportError as exc:
+        raise SystemExit(
+            "The 'keyring' package is missing (needed to keep API hashes in the "
+            "Windows credential store). Run: pip install -r requirements.txt"
+        ) from exc
 
 
 def main():
@@ -61,6 +68,21 @@ def main():
                 # Telethon version inside the executable.
                 "--copy-metadata",
                 "telethon",
+                # keyring finds its backends (Windows Credential Manager,
+                # macOS Keychain) through package metadata.
+                "--copy-metadata",
+                "keyring",
+                "--collect-submodules",
+                "keyring.backends",
+                # Test/analysis packages that pyarrow can use but FROG does not
+                # need; excluded so they do not bloat the executable when they
+                # are installed in the same environment.
+                "--exclude-module",
+                "pandas",
+                "--exclude-module",
+                "scipy",
+                "--exclude-module",
+                "matplotlib",
                 "--hidden-import",
                 "frog._build_info",
                 os.path.join(os.curdir, "frog", "backend", "start_build.py"),

@@ -4,6 +4,54 @@ from frog.backend.core.db import db_cred, cred_db_lock
 from tinydb.table import Document
 
 from frog.backend.core.interface_classes.ErrorLog import write_error_log
+from frog.auth.secrets import SecretStore
+
+# API hashes live in the system credential store where available (Baustein 2).
+secret_store = SecretStore()
+STORE_KEYRING = "keyring"
+STORE_FILE = "file"
+
+
+def _to_doc(credentials: "Credentials") -> dict:
+    """Document for the credentials file; the API hash goes to the keyring."""
+    doc = credentials.as_dict()
+    doc.pop("authorized", None)
+    if secret_store.put(credentials.phone(), doc["api_hash"]):
+        doc["api_hash"] = ""
+        doc["api_hash_store"] = STORE_KEYRING
+    else:
+        doc["api_hash_store"] = STORE_FILE
+    return doc
+
+
+def _api_hash(doc: dict) -> str:
+    if doc.get("api_hash_store") == STORE_KEYRING:
+        return secret_store.get(doc["phone"]) or ""
+    return doc.get("api_hash", "")
+
+
+def api_hash_location(phone: str) -> str:
+    with cred_db_lock:
+        doc = db_cred.get(doc_id=int(phone))
+    return (doc or {}).get("api_hash_store", STORE_FILE)
+
+
+def migrate_api_hashes_to_keyring() -> int:
+    """Move API hashes of v1.0 / file-stored credentials into the keyring."""
+    if not secret_store.available():
+        return 0
+    moved = 0
+    with cred_db_lock:
+        for doc in db_cred.all():
+            if doc.get("api_hash_store") == STORE_KEYRING or not doc.get("api_hash"):
+                continue
+            if secret_store.put(doc["phone"], doc["api_hash"]):
+                db_cred.update(
+                    {"api_hash": "", "api_hash_store": STORE_KEYRING},
+                    doc_ids=[doc.doc_id],
+                )
+                moved += 1
+    return moved
 
 
 class Credentials:
@@ -96,7 +144,7 @@ def query_credentials(phone: str) -> Credentials:
                 username=cred_from_db["username"],
                 phone=cred_from_db["phone"],
                 api_id=cred_from_db["api_id"],
-                api_hash=cred_from_db["api_hash"],
+                api_hash=_api_hash(cred_from_db),
                 flood_wait=cred_from_db["flood_wait"],
             )
         return credentials
@@ -116,7 +164,7 @@ def query_all_credentials() -> list:
             username=doc["username"],
             phone=doc["phone"],
             api_id=doc["api_id"],
-            api_hash=doc["api_hash"],
+            api_hash=_api_hash(doc),
             flood_wait=doc["flood_wait"],
         )
         out.append(cred)
@@ -136,8 +184,10 @@ def query_all_phone_numbers() -> list:
 def save_credentials(credentials: Credentials) -> bool:
     try:
         with cred_db_lock:
+            if db_cred.contains(doc_id=int(credentials.phone())):
+                return False
             doc_id = db_cred.insert(
-                Document(credentials.as_dict(), int(credentials.phone()))
+                Document(_to_doc(credentials), int(credentials.phone()))
             )
         return doc_id == int(credentials.phone())
     except ValueError:
@@ -148,7 +198,11 @@ def update_credentials_flood_wait(credentials: Credentials) -> bool:
     phone = credentials.phone()
     try:
         with cred_db_lock:
-            updated = db_cred.update(credentials.as_dict(), doc_ids=[int(phone)])
+            # Only the flood wait changes; the API hash is not touched.
+            updated = db_cred.update(
+                {"flood_wait": credentials.as_dict()["flood_wait"]},
+                doc_ids=[int(phone)],
+            )
             return updated[0] == int(phone)
     except (ValueError, KeyError):
         return False
@@ -159,7 +213,9 @@ def update_credentials(phone: str, username: str, api_id: str, api_hash: str) ->
     credentials.set_credentials(username, phone, api_id, api_hash)
     try:
         with cred_db_lock:
-            updated = db_cred.update(credentials.as_dict(), doc_ids=[int(phone)])
+            doc = _to_doc(credentials)
+            doc.pop("flood_wait", None)  # keep a running flood wait
+            updated = db_cred.update(doc, doc_ids=[int(phone)])
             return updated[0] == int(phone)
     except (ValueError, KeyError):
         return False
@@ -169,6 +225,7 @@ def delete_credentials(phone: str) -> bool:
     try:
         with cred_db_lock:
             deleted = db_cred.remove(doc_ids=[int(phone)])
-            return deleted[0] == int(phone)
+        secret_store.delete(phone)
+        return deleted[0] == int(phone)
     except ValueError:
         return False

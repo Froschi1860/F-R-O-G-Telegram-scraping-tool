@@ -12,6 +12,15 @@ from frog.backend.core.interface_classes.Credentials import (
     Credentials,
 )
 from frog.backend.core.scraper_util.auth_util import check_auth_for_credentials
+from frog.backend.core.interface_classes.Credentials import (
+    api_hash_location,
+    secret_store,
+)
+from frog.backend.core.interface_classes.ClientHandler import (
+    log_out_and_remove_session,
+)
+from frog.backend.core.globals import login_manager
+from frog.auth.secrets import describe, mask
 
 
 @credentials_route.route("/view")
@@ -30,13 +39,22 @@ async def credentials_route_root(
         await check_auth_for_credentials(all_credentials, client_handler)
         if len(all_credentials) == 0:
             return make_response({"message": "No credentials found."}, 404)
-        for idx in range(len(all_credentials)):
-            all_credentials[idx] = all_credentials[idx].as_dict()
-        return jsonify({"credentials": all_credentials})
+        out = []
+        for cred in all_credentials:
+            data = cred.as_dict()
+            # The list never shows the full API hash (edit page only).
+            data["api_hash"] = mask(data["api_hash"])
+            data["api_hash_store"] = api_hash_location(cred.phone())
+            out.append(data)
+        return jsonify({"credentials": out, "secret_store": describe(secret_store)})
     phone = request.json.get("phone")
     if phone == None:
         return make_response({"message": "No phone number given"}, 400)
     if request.method == "DELETE":
+        existing = query_credentials(phone)
+        if existing is not None:
+            login_manager.cancel(phone)
+            await log_out_and_remove_session(existing.as_dict())
         if not delete_credentials(phone):
             return ({"message": "Phone number not found"}, 404)
         client_handler.remove_phone_number(phone)

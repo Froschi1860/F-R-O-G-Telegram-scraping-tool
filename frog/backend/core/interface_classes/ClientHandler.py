@@ -1,5 +1,4 @@
 import os
-import threading
 import traceback
 import telethon
 
@@ -19,14 +18,6 @@ class ClientHandler:
         for phone in phone_numbers:
             self._active_client[phone] = False
             self._authorized[phone] = False
-        self._verification_code = 0
-        self._client_ready = threading.Event()
-        self._verification_code_neccesary = threading.Event()
-        self._verification_code_entered = threading.Event()
-        self._wrong_verification_code = threading.Event()
-        self._error_on_auth = False
-        self._invalid_phone = False
-        self._invalid_api_id = False
 
     def add_phone_number(self, phone_number: str):
         self._active_client[phone_number] = False
@@ -69,52 +60,6 @@ class ClientHandler:
     def reset_authorized(self, phone: str) -> None:
         self._authorized[phone] = False
 
-    def verification_code(self):
-        return self._verification_code
-
-    def set_verification_code(self, verification_code):
-        self._verification_code = verification_code
-        return
-
-    def client_ready(self):
-        return self._client_ready
-
-    def verification_code_neccesary(self):
-        return self._verification_code_neccesary
-
-    def verification_code_entered(self):
-        return self._verification_code_entered
-
-    def wrong_verification_code(self):
-        return self._wrong_verification_code
-
-    def error_on_auth(self):
-        return self._error_on_auth
-
-    def set_error_on_auth(self):
-        self._error_on_auth = True
-
-    def clear_error_on_auth(self):
-        self._error_on_auth = False
-
-    def invalid_phone(self):
-        return self._invalid_phone
-
-    def set_invalid_phone(self):
-        self._invalid_phone = True
-
-    def clear_invalid_phone(self):
-        self._invalid_phone = False
-
-    def invalid_api_id(self):
-        return self._invalid_api_id
-
-    def set_invalid_api_id(self):
-        self._invalid_api_id = True
-
-    def clear_invalid_api_id(self):
-        self._invalid_api_id = False
-
 
 def create_client(credentials: dict):
     phone = credentials["phone"]
@@ -130,61 +75,31 @@ def create_client(credentials: dict):
     )
 
 
-async def authorize_client(
-    credentials: dict, client_handler: ClientHandler, code_callback
-):
-    phone = credentials["phone"]
-    cred = query_credentials(phone)
-    if cred.flood_wait_active():
-        client_handler.set_error_on_auth()
-        return None
-    client = create_client(credentials)
+async def log_out_and_remove_session(credentials: dict) -> None:
+    """Sign the session out at Telegram and delete the local session file.
+
+    A ``.session`` file gives full access to the Telegram account. When
+    credentials are deleted in FROG, the session is ended at Telegram (it
+    disappears from "Active sessions" in the app) and the file is removed.
+    """
+    session_file = os.path.join(auth_dir, credentials["phone"] + ".session")
+    if not os.path.exists(session_file):
+        return
+    client = None
     try:
-        client = await client.start(
-            phone,
-            code_callback=lambda: code_callback(client_handler),
-            max_attempts=1,
-        )
-        client_handler.set_active_client(phone)
-        client_handler.set_authorized(phone)
-        return client
-    except RuntimeError as e:  # Invalid verification code
-        client_handler.wrong_verification_code().set()
-        client_handler.client_ready().clear()
-        await client.log_out()
-        write_error_log(
-            "Invalid authorization code", f"Invalid authorization code entered."
-        )
-    except telethon.errors.rpcerrorlist.PhoneNumberInvalidError:
-        client_handler.set_error_on_auth()
-        client_handler.set_invalid_phone()
-        client_handler.client_ready().clear()
-        await client.log_out()
-        write_error_log(
-            "PhoneNumberInvalidError", "Invalid phone number on authorization."
-        )
-    except telethon.errors.rpcerrorlist.ApiIdInvalidError:
-        client_handler.set_error_on_auth()
-        client_handler.set_invalid_api_id()
-        client_handler.client_ready().clear()
-        await client.log_out()
-        write_error_log("ApiIdInvalidError", "Invalid API hash or ID on authorization.")
-    except telethon.errors.FloodWaitError as e:
-        cred = query_credentials(phone)
-        cred.add_flood_wait(e.seconds)
-        update_credentials_flood_wait(cred)
-        write_error_log(
-            "FloodWaitError",
-            f"Flood wait error for {phone}: {e.seconds} seconds. Aborting client.",
-        )
-        client_handler.set_error_on_auth()
-        client_handler.client_ready().clear()
+        client = create_client(credentials)
+        await client.connect()
+        if await client.is_user_authorized():
+            await client.log_out()  # also deletes the session file
     except Exception:
-        client_handler.set_error_on_auth()
-        client_handler.client_ready().clear()
-        write_error_log("Unknown", traceback.format_exc())
-        await client.log_out()
-    return None
+        write_error_log("LogoutError", traceback.format_exc())
+    finally:
+        if client is not None and client.is_connected():
+            await client.disconnect()
+    for suffix in ("", "-journal"):
+        path = session_file + suffix
+        if os.path.exists(path):
+            os.remove(path)
 
 
 async def start_client(credentials: dict, client_handler: ClientHandler):

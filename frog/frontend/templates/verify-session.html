@@ -2,13 +2,44 @@
 {% block main %}
 <main>
   <section class="content-container">
-    <h2>Authorize session</h2>
-    <section class="content-card">
-      <input type="text" value="{{phone}}" id="phone" readonly>
-      <label for="verification-code">Enter the code you received on your mobile (valid for 2 minutes):</label>
-      <input type="number" name="verification-code" id="verification-code">
-      <button id="send-verification-code-btn">Send</button>
-      <p id="response"></p>
+    <h2>Log in to Telegram</h2>
+    <section class="content-card login-card">
+      <p>Account: <strong id="login-phone">{{ phone }}</strong></p>
+      <p id="login-info" class="login-info"></p>
+
+      <form id="code-step" class="login-step" hidden>
+        <label for="login-code">Login code</label>
+        <input id="login-code" type="text" inputmode="numeric" autocomplete="one-time-code"
+          maxlength="12" placeholder="e.g. 04712">
+        <div class="login-actions">
+          <button id="code-submit" type="submit">Log in</button>
+          <button id="code-resend" type="button">Send a new code</button>
+        </div>
+        <p class="login-note">Enter the newest code only: requesting a new code makes earlier codes invalid.
+          Codes from the Telegram app arrive in the chat "Telegram" on your other devices.</p>
+      </form>
+
+      <form id="password-step" class="login-step" hidden>
+        <p>This account uses <strong>two-step verification</strong>. Enter your Telegram cloud password
+          (not the code).</p>
+        <label for="login-password">Password <span id="password-hint"></span></label>
+        <input id="login-password" type="password" autocomplete="current-password">
+        <label class="login-show"><input type="checkbox" id="password-show"> Show password</label>
+        <div class="login-actions">
+          <button id="password-submit" type="submit">Log in</button>
+        </div>
+        <p class="login-note">The password is sent to Telegram only and is not stored by FROG.</p>
+      </form>
+
+      <div id="restart-step" class="login-step" hidden>
+        <button id="login-restart" type="button">Request a login code</button>
+      </div>
+
+      <p id="login-message" class="response-field"></p>
+      <div class="login-actions">
+        <button id="login-cancel" type="button">Cancel</button>
+        <a class="btn" href="/credentials/view">Back to credentials</a>
+      </div>
     </section>
   </section>
 </main>

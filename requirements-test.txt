@@ -4,5 +4,6 @@ tzdata
 # Parquet export and the Python loader written into every export
 pyarrow>=21
 pandas
+keyring>=25
 pytest>=8
 mypy>=1.10
