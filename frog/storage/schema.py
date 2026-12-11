@@ -722,6 +722,41 @@ WHERE f.from_peer_type = 'channel'
   AND (o.message_id IS NULL OR o.deleted_detected_at IS NOT NULL);
 """
 
+# Snowball sampling: every wave with its rules, candidates and decisions, so
+# the sample can be documented and reproduced.
+_SNOWBALL = """
+CREATE TABLE snowball_waves (
+    wave_id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at       TEXT NOT NULL,
+    rules_json       TEXT NOT NULL,
+    collected_chats  INTEGER NOT NULL,
+    candidates       INTEGER NOT NULL,
+    accepted         INTEGER NOT NULL,
+    tool_version     TEXT NOT NULL,
+    note             TEXT
+);
+
+CREATE TABLE snowball_candidates (
+    wave_id          INTEGER NOT NULL REFERENCES snowball_waves (wave_id) ON DELETE CASCADE,
+    node             TEXT NOT NULL,
+    channel_id       INTEGER,
+    username         TEXT,
+    title            TEXT,
+    referring_chats  INTEGER NOT NULL,
+    messages         INTEGER NOT NULL,
+    forward_messages INTEGER NOT NULL,
+    link_messages    INTEGER NOT NULL,
+    mention_messages INTEGER NOT NULL,
+    first_utc        TEXT,
+    last_utc         TEXT,
+    meets_rules      INTEGER NOT NULL CHECK (meets_rules IN (0, 1)),
+    decision         TEXT NOT NULL CHECK (decision IN ('accepted', 'rejected')),
+    reference        TEXT,
+    PRIMARY KEY (wave_id, node)
+);
+CREATE INDEX idx_snowball_node ON snowball_candidates (node);
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline", _BASELINE),
     Migration(2, "fulltext_fts5", _FULLTEXT),
@@ -730,4 +765,5 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(5, "comments_channel_snapshots", _COMMENTS),
     Migration(6, "data_management", _DATA_MANAGEMENT),
     Migration(7, "reconstruction_range", _RECONSTRUCTION_RANGE),
+    Migration(8, "snowball_sampling", _SNOWBALL),
 )

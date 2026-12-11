@@ -339,6 +339,13 @@ GUI_1B_SCRIPT = textwrap.dedent("""
     result["net"] = [net["summary"]["nodes"] >= 0, "graph" in net]
     result["net_bad"] = client.get("/analysis/network?types=likes").status_code
     result["net_export"] = client.post("/analysis/network/export?types=forward", json={}).status_code
+    sb = client.get("/analysis/snowball/propose?min_chats=1&types=forward,link").get_json()
+    result["sb_propose"] = [sb["candidates"], "referred to" in sb["rule"]]
+    result["sb_bad"] = client.get("/analysis/snowball/propose?min_chats=0").status_code
+    result["sb_empty_wave"] = client.post("/analysis/snowball/waves", json={"min_chats": 1, "accepted": []}).status_code
+    result["sb_waves"] = client.get("/analysis/snowball/waves").get_json()["waves"]
+    result["sb_background"] = client.post("/analysis/snowball/add-to-background", json={"refs": ["@x"]}).status_code
+    result["sb_page"] = "snowball.js" in client.get("/analysis/networks").get_data(as_text=True)
     dm_page = client.get("/data-management/").get_data(as_text=True)
     result["dm_page"] = "dataManagement.js" in dm_page and "Data management" in dm_page
     result["dm_overview"] = client.get("/data-management/overview").get_json()["facts"]["messages"]
@@ -386,6 +393,12 @@ def test_gui_monitoring_and_measurement_settings(tmp_path: Path) -> None:
     assert result["net"] == [True, True]
     assert result["net_bad"] == 400
     assert result["net_export"] == 201
+    assert result["sb_propose"] == [[], True]
+    assert result["sb_bad"] == 400
+    assert result["sb_empty_wave"] == 400
+    assert result["sb_waves"] == []
+    assert result["sb_background"] == 404
+    assert result["sb_page"] is True
     assert result["dm_page"] is True
     assert result["dm_overview"] >= 1
     assert result["dm_report"] is True

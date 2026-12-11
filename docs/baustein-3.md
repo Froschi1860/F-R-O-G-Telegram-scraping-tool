@@ -63,3 +63,40 @@ g <- graph_from_data_frame(edges, directed = TRUE, vertices = nodes)
 
 Die Grafik in FROG zeigt die 150 zentralsten Chats (nach PageRank); Tabelle und
 Export enthalten alle.
+
+## 2. Schneeballstichprobe (Patch 0019)
+
+Auf der Seite **Networks**, Abschnitt *Snowball sampling*, CLI
+`python -m frog snowball`.
+
+FROG schlägt Kanäle und Gruppen vor, auf die die erhobenen Chats verweisen, die
+aber noch nicht erhoben sind. Die Auswahlregel ist ausdrücklich und wird mit jeder
+Welle gespeichert:
+
+* mindestens *k* verschiedene erhobene Chats verweisen auf den Kandidaten
+  (Standard 2) und mindestens *m* Nachrichten (Standard 1);
+* gezählt werden die gewählten Verweisarten (Standard: Weiterleitungen und Links;
+  Erwähnungen optional) im gewählten Zeitraum;
+* Rangfolge: Zahl verweisender Chats, dann Nachrichten, dann jüngster Verweis;
+  höchstens *n* Kandidaten (Standard 50);
+* bereits angenommene oder abgelehnte Chats werden nicht erneut vorgeschlagen
+  (abgelehnte auf Wunsch doch).
+
+Die Liste zeigt pro Kandidat die verweisenden Chats, Nachrichten je Art, den
+letzten Verweis und Hinweise („ID only“: kein Benutzername bekannt, FROG verwendet
+die Kanal-ID; „was not accessible“: früher privat oder nicht gefunden).
+
+**Welle speichern:** Häkchen = annehmen, ohne Häkchen = ablehnen. Gespeichert
+werden Regel, alle Kandidaten mit ihren Kennzahlen, die Entscheidungen, die Zahl
+der damals erhobenen Chats und eine Notiz (Tabellen `snowball_waves`,
+`snowball_candidates`; auch im Forschungsdatensatz-Export). Danach:
+„Scrape accepted channels now“ oder „Add to background monitoring“.
+
+**Methodentext:** „Saved waves and methods text“ bzw.
+`python -m frog snowball --db … --report` erzeugt einen Absatz mit allen Wellen,
+Regeln und Zahlen.
+
+Methodische Hinweise: Schneeballstichproben bilden das Verweisnetz der Startkanäle
+ab, keine Grundgesamtheit. Startkanäle, Regel und Zahl der Wellen bestimmen das
+Ergebnis und gehören in den Methodenteil. Weiterleitungen sind ein stärkeres Signal
+als Erwähnungen, die auch Kritik oder Abgrenzung sein können.

@@ -49,6 +49,7 @@
 17. Login step by step with clear messages, support for two-step verification (cloud password) and code resend; API hashes kept in the system credential store (Windows Credential Manager, macOS Keychain); deleting credentials also ends the Telegram session
 18. Background monitoring while FROG is closed: Windows Task Scheduler starts a windowless collection cycle every N minutes (end date, wake from sleep, run-now test, run history and log in the GUI)
 19. Channel networks (forwards, links, mentions between channels and groups) with PageRank, betweenness, reciprocity and components; interactive graph in the GUI; export for Gephi (GEXF), igraph/networkx (GraphML) and CSV (see [docs/baustein-3.md](docs/baustein-3.md))
+20. Snowball sampling: candidates from forwards/links/mentions with an explicit, stored rule; waves with all candidates and decisions; one click to scrape or add to background monitoring; generated methods text
 
 #### Ideas for future
 1. Add customization options for outputs (placeholders in .csv files, timezones for message timestamps)

@@ -42,6 +42,13 @@ from frog.analysis.networks import (
     build_network,
     export_network,
 )
+from frog.analysis.snowball import (
+    SnowballError,
+    SnowballRules,
+    propose,
+    save_wave,
+    snowball_methods,
+)
 from frog.collection.resolve import resolve_refs
 from frog.storage.quality import channel_quality
 from frog.storage.retention import (
@@ -282,6 +289,59 @@ def _retention(args: argparse.Namespace) -> int:
     return 0
 
 
+def _snowball(args: argparse.Namespace) -> int:
+    db = Database(args.db)
+    try:
+        if args.report:
+            print(snowball_methods(db) or "No snowball waves saved yet.")
+            return 0
+        try:
+            rules = SnowballRules(
+                min_referring_chats=args.min_chats,
+                min_messages=args.min_messages,
+                max_candidates=args.max_candidates,
+                edge_types=tuple(t.strip() for t in args.types.split(",") if t.strip()),
+                date_from=args.date_from,
+                date_to=args.date_to,
+                include_unresolved=args.include_unresolved,
+                include_rejected=args.include_rejected,
+            )
+        except SnowballError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        candidates = propose(db, rules)
+        print(f"Rule: {rules.describe()}")
+        for c in candidates:
+            label = c.title or (f"@{c.username}" if c.username else c.node)
+            print(
+                f"  {c.node:>16}  {c.referring_chats:>3} chats  {c.messages:>5} msgs  "
+                f"{label}"
+            )
+        if not candidates:
+            print("No candidates meet this rule.")
+            return 0
+        if args.accept is None:
+            print("Preview only. Save a wave with --accept all|none|<id,@name,...>.")
+            return 0
+        if args.accept == "all":
+            accepted = [c.node for c in candidates]
+        elif args.accept == "none":
+            accepted = []
+        else:
+            accepted = [part.strip() for part in args.accept.split(",") if part.strip()]
+        try:
+            wave = save_wave(db, rules, candidates, accepted, note=args.note)
+        except SnowballError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+    finally:
+        db.close()
+    print(f"Wave {wave.wave_id} saved: {wave.accepted} accepted.")
+    for reference in wave.references:
+        print(reference)
+    return 0
+
+
 def _network(args: argparse.Namespace) -> int:
     try:
         options = NetworkOptions(
@@ -424,6 +484,28 @@ def build_parser() -> argparse.ArgumentParser:
     retention.add_argument("--apply", action="store_true")
     retention.add_argument("--confirm", help="must be DELETE together with --apply")
     retention.set_defaults(handler=_retention)
+
+    snowball = sub.add_parser(
+        "snowball", help="propose new channels (snowball sampling) and save waves"
+    )
+    snowball.add_argument("--db", type=Path, required=True)
+    snowball.add_argument("--min-chats", type=int, default=2)
+    snowball.add_argument("--min-messages", type=int, default=1)
+    snowball.add_argument("--max", dest="max_candidates", type=int, default=50)
+    snowball.add_argument("--types", default="forward,link")
+    snowball.add_argument("--from", dest="date_from", type=date.fromisoformat)
+    snowball.add_argument("--to", dest="date_to", type=date.fromisoformat)
+    snowball.add_argument("--include-unresolved", action="store_true")
+    snowball.add_argument("--include-rejected", action="store_true")
+    snowball.add_argument(
+        "--accept",
+        help="save a wave: 'all', 'none' or comma-separated candidates (IDs/@names)",
+    )
+    snowball.add_argument("--note")
+    snowball.add_argument(
+        "--report", action="store_true", help="print the methods text of all waves"
+    )
+    snowball.set_defaults(handler=_snowball)
 
     network = sub.add_parser(
         "network", help="channel network (forwards, links, mentions) for Gephi/R"

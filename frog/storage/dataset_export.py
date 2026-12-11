@@ -309,6 +309,17 @@ TABLES: tuple[TableSpec, ...] = (
         _snapshots,
     ),
     TableSpec(
+        "snowball_waves",
+        "SELECT * FROM snowball_waves ORDER BY wave_id",
+        "Snowball sampling waves: rule (JSON), collected chats at the time, "
+        "number of candidates and accepted chats.",
+    ),
+    TableSpec(
+        "snowball_candidates",
+        "SELECT * FROM snowball_candidates ORDER BY wave_id, node",
+        "Every proposed chat per wave with its figures and the decision.",
+    ),
+    TableSpec(
         "peer_profiles",
         "SELECT *, CASE WHEN peer_type = 'user' THEN peer_id / 100000000 END AS id_bucket "
         "FROM peer_profiles ORDER BY peer_type, peer_id",

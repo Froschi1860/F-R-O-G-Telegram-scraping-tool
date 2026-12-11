@@ -12,6 +12,15 @@ from frog.analysis.networks import (
     export_network,
     node_rows,
 )
+from frog.analysis.snowball import (
+    SnowballError,
+    SnowballRules,
+    propose,
+    save_wave,
+    snowball_methods,
+    waves,
+)
+from frog.background import BackgroundJob, load_job, save_job
 from frog.backend.core.db import sqlite_db
 from frog.backend.core.globals import scrape_handler
 from frog.backend.core.paths import output_dir
@@ -94,3 +103,95 @@ def analysis_network_export():
     except FileNotFoundError:
         return make_response({"message": "Output directory does not exist."}, 409)
     return make_response({"path": str(folder), "summary": network.summary()}, 201)
+
+
+# Snowball sampling -------------------------------------------------------------
+
+
+def _rules(values) -> SnowballRules:
+    def day(name: str):
+        value = values.get(name)
+        return datetime.date.fromisoformat(value) if value else None
+
+    def flag(name: str) -> bool:
+        value = values.get(name)
+        return value is True or str(value).lower() in ("1", "true", "yes", "on")
+
+    types = values.get("types") or "forward,link"
+    if isinstance(types, list):
+        types = ",".join(types)
+    return SnowballRules(
+        min_referring_chats=int(values.get("min_chats", 2)),
+        min_messages=int(values.get("min_messages", 1)),
+        max_candidates=int(values.get("max_candidates", 50)),
+        edge_types=tuple(t for t in str(types).split(",") if t),
+        date_from=day("from"),
+        date_to=day("to"),
+        include_unresolved=flag("include_unresolved"),
+        include_rejected=flag("include_rejected"),
+    )
+
+
+@analysis_route.route("/snowball/propose")
+def analysis_snowball_propose():
+    try:
+        rules = _rules(request.args)
+    except (SnowballError, ValueError) as e:
+        return make_response({"message": f"Invalid rules: {e}"}, 400)
+    candidates = propose(sqlite_db, rules)
+    return jsonify(
+        {
+            "rule": rules.describe(),
+            "rules": rules.as_dict(),
+            "candidates": [c.as_dict() for c in candidates],
+        }
+    )
+
+
+@analysis_route.route("/snowball/waves", methods=["GET", "POST"])
+def analysis_snowball_waves():
+    if request.method == "GET":
+        return jsonify(
+            {
+                "waves": [w.__dict__ for w in waves(sqlite_db)],
+                "methods": snowball_methods(sqlite_db),
+            }
+        )
+    body = request.json or {}
+    try:
+        rules = _rules(body)
+        accepted = [str(node) for node in body.get("accepted", [])]
+        # The wave is stored with exactly the candidates the rules give now.
+        wave = save_wave(
+            sqlite_db,
+            rules,
+            propose(sqlite_db, rules),
+            accepted,
+            note=(str(body.get("note")).strip() or None) if body.get("note") else None,
+        )
+    except (SnowballError, ValueError) as e:
+        return make_response({"message": str(e)}, 400)
+    return make_response(jsonify(wave.__dict__), 201)
+
+
+@analysis_route.route("/snowball/add-to-background", methods=["POST"])
+def analysis_snowball_add_to_background():
+    """Add accepted chats to the saved background monitoring job."""
+    refs = [str(r) for r in (request.json or {}).get("refs", []) if str(r).strip()]
+    job = load_job()
+    if job is None:
+        return make_response({"message": "No background monitoring set up."}, 404)
+    if not refs:
+        return make_response({"message": "No channels given."}, 400)
+    merged = tuple(dict.fromkeys([*job.refs, *refs]))
+    save_job(
+        BackgroundJob(
+            refs=merged,
+            interval_minutes=job.interval_minutes,
+            until=job.until,
+            wake_to_run=job.wake_to_run,
+            settings=job.settings,
+            created_at=job.created_at,
+        )
+    )
+    return jsonify({"refs": list(merged), "added": len(merged) - len(job.refs)})
