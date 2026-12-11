@@ -138,6 +138,20 @@ def _profiles(row: Row, options: ExportOptions) -> Row:
     return row
 
 
+def _comments(row: Row, options: ExportOptions) -> Row:
+    if _disappeared(row, options, "disappearance_cause"):
+        row["text"] = None
+    row["sender_peer_id"] = options.privacy.peer(
+        row["sender_type"], row["sender_peer_id"]
+    )
+    return row
+
+
+def _snapshots(row: Row, options: ExportOptions) -> Row:
+    row["raw_json"] = options.privacy.raw_json(row["raw_json"])
+    return row
+
+
 def _legacy_imports(row: Row, options: ExportOptions) -> Row:
     # Local file system paths of the researcher are not part of the dataset.
     row["source_path"] = PureWindowsPath(str(row["source_path"])).name
@@ -247,6 +261,28 @@ TABLES: tuple[TableSpec, ...] = (
         "message_hashtags",
         "SELECT * FROM message_hashtags ORDER BY channel_id, message_id, position",
         "Hashtags and cashtags (case-folded).",
+    ),
+    TableSpec(
+        "comments",
+        "SELECT * FROM v_comments "
+        "ORDER BY post_channel_id, post_message_id, comment_id",
+        "One row per comment with the channel post it belongs to (comments are "
+        "also contained in messages.csv under the ID of the discussion group).",
+        _comments,
+    ),
+    TableSpec(
+        "comment_threads",
+        "SELECT * FROM comment_threads ORDER BY channel_id, message_id",
+        "Comment thread per post: discussion group, number of comments reported "
+        "by Telegram vs. stored, collection status (complete/limited/partial/"
+        "unavailable).",
+    ),
+    TableSpec(
+        "channel_snapshots",
+        "SELECT * FROM channel_snapshots ORDER BY channel_id, observed_at",
+        "Channel-level time series per run: subscribers, online count, linked "
+        "discussion group, reaction settings, slow mode, description.",
+        _snapshots,
     ),
     TableSpec(
         "peer_profiles",

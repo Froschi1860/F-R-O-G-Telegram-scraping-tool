@@ -40,12 +40,15 @@
 8. Research dataset export: all tables as CSV with manifest and README
 9. Account and channel variables (bot, premium, verified, scam/fake, deleted, restricted, language, online status, member counts, …) from the profiles Telegram sends with every message batch, versioned over time and without extra API requests
 10. Ephemerality: monitoring mode (GUI and `python -m frog monitor` for servers), re-checks after hours, ID-gap completeness and collection-lag report, reconstruction of deleted messages from forwarded copies (opt-in export), self-destruct timers separated from deletions, channel accessibility history, media metadata always and optional media download
+11. Comments from linked discussion groups (opt-in): incremental per thread, commenters' profiles, re-checks for edits and deletions, linked to the channel post (see [docs/baustein-2.md](docs/baustein-2.md))
+12. Channel time series on every run: subscribers, online count, linked discussion group, reaction settings, slow mode, description
+13. Live progress banner (messages, comments, channels, errors, elapsed time) and an "Abort scraper" that stops the whole job
 
 #### Ideas for future
 1. Add customization options for outputs (placeholders in .csv files, timezones for message timestamps)
 2. "Lightweight" scraping to limit necessary storage => Not all message fields are saved
 3. Automatically scrape new messages continously into the future (e.g., once a day)
-4. Enable support for Two-Factor-Authentication
+4. Enable support for Two-Factor-Authentication (planned in Baustein 2)
 
 
 ## Background

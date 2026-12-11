@@ -55,6 +55,13 @@ class ScrapeHandler:
                 "audio",
             ],
             "media_max_mb": 20,
+            # Baustein 2: channel snapshots (1 request per channel and run) and
+            # comments of linked discussion groups (opt-in, more requests)
+            "collect_channel_stats": True,
+            "collect_comments": False,
+            "comments_max_posts": 100,
+            "comments_max_per_thread": 0,
+            "recheck_comments": True,
         }
 
     def scraper_queue(self) -> Queue:
@@ -193,6 +200,13 @@ class ScrapeHandler:
                 "audio",
             ],
             "media_max_mb": 20,
+            # Baustein 2: channel snapshots (1 request per channel and run) and
+            # comments of linked discussion groups (opt-in, more requests)
+            "collect_channel_stats": True,
+            "collect_comments": False,
+            "comments_max_posts": 100,
+            "comments_max_per_thread": 0,
+            "recheck_comments": True,
         }
 
     def scraper_done(self, phone: str) -> None:

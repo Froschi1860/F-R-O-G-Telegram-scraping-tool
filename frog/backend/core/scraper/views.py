@@ -44,6 +44,11 @@ MEASUREMENT_KEYS = (
     "media_download",
     "media_categories",
     "media_max_mb",
+    "collect_channel_stats",
+    "collect_comments",
+    "comments_max_posts",
+    "comments_max_per_thread",
+    "recheck_comments",
 )
 
 
@@ -73,7 +78,15 @@ def scraper_route_measurement_config():
             {str(c) for c in updated["media_categories"]}
         )
         updated["media_max_mb"] = float(updated["media_max_mb"])
+        for key in ("collect_channel_stats", "collect_comments", "recheck_comments"):
+            updated[key] = bool(updated[key])
+        for key in ("comments_max_posts", "comments_max_per_thread"):
+            if float(updated[key]) != int(float(updated[key])):
+                raise ValueError(f"{key} must be a whole number")
+            updated[key] = int(float(updated[key]))
         CollectionConfig(  # validates all values
+            comments_max_posts=updated["comments_max_posts"],
+            comments_max_per_thread=updated["comments_max_per_thread"],
             recheck_hours=tuple(updated["recheck_hours"]),
             media_download=updated["media_download"],
             media_categories=tuple(updated["media_categories"]),

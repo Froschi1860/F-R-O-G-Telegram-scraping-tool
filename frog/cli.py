@@ -108,6 +108,11 @@ async def _monitor(args: argparse.Namespace) -> int:
         media_categories=tuple(args.media_types),
         media_max_mb=args.media_max_mb,
         media_dir=str(args.media_dir) if args.media_dir else None,
+        collect_channel_stats=not args.no_channel_stats,
+        collect_comments=args.comments,
+        comments_max_posts=args.comments_max_posts,
+        comments_max_per_thread=args.comments_max_per_thread,
+        recheck_comments=not args.no_comment_rechecks,
     )
     refs = _read_refs(args.channels)
     if not refs:
@@ -250,6 +255,21 @@ def build_parser() -> argparse.ArgumentParser:
         "--media-types", nargs="+", default=list(DEFAULT_MEDIA_CATEGORIES)
     )
     monitor.add_argument("--media-max-mb", type=float, default=20.0)
+    monitor.add_argument(
+        "--no-channel-stats",
+        action="store_true",
+        help="do not store channel details (subscribers etc.) on every run",
+    )
+    monitor.add_argument(
+        "--comments",
+        action="store_true",
+        help="collect comments from linked discussion groups",
+    )
+    monitor.add_argument("--comments-max-posts", type=int, default=100)
+    monitor.add_argument(
+        "--comments-max-per-thread", type=int, default=0, help="0 = all comments"
+    )
+    monitor.add_argument("--no-comment-rechecks", action="store_true")
     monitor.add_argument(
         "--key",
         type=Path,

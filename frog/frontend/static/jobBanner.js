@@ -39,6 +39,7 @@ const countsLine = (job, errors) => {
   if (t.deleted) parts.push(`${fmt(t.deleted)} deleted`)
   if (t.expired) parts.push(`${fmt(t.expired)} expired`)
   if (t.media_downloaded) parts.push(`${fmt(t.media_downloaded)} media files`)
+  if (t.comments_new) parts.push(`${fmt(t.comments_new)} new comments`)
   if (job.channels_not_found) parts.push(`${fmt(job.channels_not_found)} channels not found`)
   if (job.channels_failed) parts.push(`${fmt(job.channels_failed)} channels failed`)
   parts.push(errors ? `<strong>${fmt(errors)} errors</strong> (see Error log)` : "no errors")

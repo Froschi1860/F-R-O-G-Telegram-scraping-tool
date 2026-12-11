@@ -27,6 +27,8 @@ KEY_MODES = frozenset({KEY_MODE_PROJECT, KEY_MODE_ONE_TIME})
 PSEUDONYMIZED_FIELDS: tuple[str, ...] = (
     "messages.sender_peer_id (if sender_type = 'user')",
     "messages.reply_to_peer_id (if reply_to_peer_type = 'user')",
+    "comments.sender_peer_id (commenters, if sender_type = 'user')",
+    "channel_snapshots.raw_json: user IDs (e.g. recent join requesters)",
     "message_forwards.from_peer_id / saved_from_peer_id (if the peer is a user)",
     "message_forwards.from_name (hidden forward senders)",
     "message_mentions.user_id",
@@ -46,6 +48,7 @@ NOT_PSEUDONYMIZED: tuple[str, ...] = (
     "Bot IDs (via_bot_id), media identifiers and file names, URLs, engagement figures, "
     "timestamps",
     "Profiles of channels and groups (titles, usernames, flags, member counts)",
+    "Comment texts and channel descriptions (about), which may contain names",
     "Account variables of users: bot, premium, verified, scam, fake, deleted, "
     "restricted and support flags, language, online status and the coarse ID bucket",
 )

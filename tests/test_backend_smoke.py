@@ -284,8 +284,11 @@ GUI_1B_SCRIPT = textwrap.dedent("""
     result["cfg_default"] = client.get("/scraper/measurement-config").get_json()
     bad = client.put("/scraper/measurement-config", json={"recheck_hours": [-1]})
     result["cfg_bad"] = bad.status_code
+    result["cfg_bad_comments"] = client.put("/scraper/measurement-config", json={
+        "collect_comments": True, "comments_max_posts": 0}).status_code
     good = client.put("/scraper/measurement-config", json={
-        "recheck_hours": [2, 1], "media_download": True, "media_categories": ["photo"]})
+        "recheck_hours": [2, 1], "media_download": True, "media_categories": ["photo"],
+        "collect_comments": True, "comments_max_posts": 30, "comments_max_per_thread": 5})
     result["cfg_saved"] = good.get_json()
 
     started = client.post("/scraper/monitor", json={"refs": ["@demo"],
@@ -333,6 +336,14 @@ def test_gui_monitoring_and_measurement_settings(tmp_path: Path) -> None:
     assert result["cfg_bad"] == 400
     assert result["cfg_saved"]["recheck_hours"] == [1.0, 2.0]
     assert result["cfg_saved"]["media_categories"] == ["photo"]
+    assert result["cfg_default"]["collect_comments"] is False
+    assert result["cfg_default"]["collect_channel_stats"] is True
+    assert result["cfg_bad_comments"] == 400
+    assert (
+        result["cfg_saved"]["collect_comments"],
+        result["cfg_saved"]["comments_max_posts"],
+        result["cfg_saved"]["comments_max_per_thread"],
+    ) == (True, 30, 5)
     assert result["monitor_start"] == 201
     assert result["monitor_stopped"] == [False, True]
     assert len(result["runs"]) >= 3

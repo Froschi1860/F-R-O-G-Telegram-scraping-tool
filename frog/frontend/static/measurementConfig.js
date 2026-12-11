@@ -10,7 +10,20 @@ const setForm = cfg => {
   document.querySelectorAll(".cfg-media-type").forEach(box => {
     box.checked = cfg["media_categories"].includes(box.value)
   })
+  document.getElementById("cfg-channel-stats").checked = cfg["collect_channel_stats"]
+  document.getElementById("cfg-collect-comments").checked = cfg["collect_comments"]
+  document.getElementById("cfg-comments-max-posts").value = cfg["comments_max_posts"]
+  document.getElementById("cfg-comments-max-per-thread").value = cfg["comments_max_per_thread"]
+  document.getElementById("cfg-recheck-comments").checked = cfg["recheck_comments"]
   updateMediaFields()
+  updateCommentFields()
+}
+
+const updateCommentFields = () => {
+  const enabled = document.getElementById("cfg-collect-comments").checked
+  for (const id of ["cfg-comments-max-posts", "cfg-comments-max-per-thread", "cfg-recheck-comments"]) {
+    document.getElementById(id).disabled = !enabled
+  }
 }
 
 const updateMediaFields = () => {
@@ -44,7 +57,12 @@ const handleSaveMeasurementCfg = async e => {
     media_download: mediaDownload,
     media_categories: Array.from(document.querySelectorAll(".cfg-media-type"))
       .filter(box => box.checked).map(box => box.value),
-    media_max_mb: Number(document.getElementById("cfg-media-max-mb").value)
+    media_max_mb: Number(document.getElementById("cfg-media-max-mb").value),
+    collect_channel_stats: document.getElementById("cfg-channel-stats").checked,
+    collect_comments: document.getElementById("cfg-collect-comments").checked,
+    comments_max_posts: Number(document.getElementById("cfg-comments-max-posts").value),
+    comments_max_per_thread: Number(document.getElementById("cfg-comments-max-per-thread").value),
+    recheck_comments: document.getElementById("cfg-recheck-comments").checked
   }
   deactivateBtn("update-measurement-cfg", "Saving...")
   const res = await apiPut("/scraper/measurement-config", body)
@@ -57,5 +75,6 @@ const handleSaveMeasurementCfg = async e => {
 }
 
 document.getElementById("cfg-media-download").addEventListener("change", updateMediaFields)
+document.getElementById("cfg-collect-comments").addEventListener("change", updateCommentFields)
 activateBtn("update-measurement-cfg", handleSaveMeasurementCfg, "Save measurement settings")
 await loadMeasurementCfg()
