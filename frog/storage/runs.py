@@ -38,8 +38,23 @@ def _json_default(value: object) -> object:
     raise TypeError(f"not JSON serialisable: {type(value).__name__}")
 
 
+def _built_commit() -> str | None:
+    """Commit baked into a PyInstaller executable by ``build.py`` (if any)."""
+    try:
+        from frog import _build_info  # type: ignore[attr-defined]
+    except ImportError:
+        return None
+    commit = getattr(_build_info, "GIT_COMMIT", None)
+    if not isinstance(commit, str) or not commit:
+        return None
+    return commit + ("-dirty" if getattr(_build_info, "GIT_DIRTY", False) else "")
+
+
 def _git_commit(root: Path = _REPO_ROOT) -> str | None:
-    """Read the checked-out commit without spawning a process."""
+    """Commit of the running code: baked-in build info, else the checkout."""
+    built = _built_commit()
+    if built is not None:
+        return built
     git_dir = root / ".git"
     head = git_dir / "HEAD"
     try:

@@ -365,10 +365,11 @@ git checkout -b feature/baustein-1-storage
 git am /pfad/zu/0001-baustein-1-storage.patch      # Datenmodell, UTC, Provenienz …
 git am /pfad/zu/0002-export-pseudonymisation.patch # Rohdaten speichern, Export-Option
 git am /pfad/zu/0003-peer-profiles.patch            # Account-/Kanal-Variablen
+git am /pfad/zu/0004-build-tzdata-provenance.patch # .exe-Build: tzdata, Commit, .gitignore
 git rebase --exec "git commit --amend --reset-author --no-edit" main   # eigener Name als Autor:in
 ```
 
-Wer 0001 und 0002 bereits übernommen hat, wendet nur noch 0003 an.
+Wer 0001–0003 bereits übernommen hat, wendet nur noch 0004 an.
 
 ### Variante B: Dateien kopieren
 
@@ -408,6 +409,24 @@ pip install -r requirements.txt && python -m pytest   # inkl. Flask-Smoke-Test
 
 Danach die App wie gewohnt starten (`python dev.py`) und mit einer **Kopie**
 des alten `AppData`-Ordners testen.
+
+### Eigene ausführbare Datei bauen
+
+```bash
+pip install -r requirements.txt
+python build.py            # Ergebnis: dist/F-R-O-G(.exe)
+```
+
+* Gebaut wird immer für das System, auf dem der Befehl läuft (Windows → .exe).
+* `build.py` bricht ab, wenn `tzdata` fehlt. Ohne dieses Paket könnte die
+  .exe unter Windows keine Zeitzonen umrechnen, und der Export nach
+  `Europe/Berlin` würde scheitern.
+* Der Git-Commit wird in die Datei eingebaut (`-dirty` bei uncommitteten
+  Änderungen). Jeder Lauf protokolliert damit auch aus der .exe heraus,
+  welcher Code-Stand verwendet wurde, ebenso die Telethon-Version.
+* `.gitignore` schließt jetzt `AppData/`, Datenbanken (`*.sqlite3`),
+  Schlüssel (`*.key`) und Exportordner aus, damit Forschungsdaten nie
+  versehentlich auf GitHub landen.
 
 ### Pull Request
 

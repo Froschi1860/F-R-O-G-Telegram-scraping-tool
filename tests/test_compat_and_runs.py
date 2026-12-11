@@ -177,3 +177,22 @@ def test_invalid_run_arguments(db: Database, pseudonymizer: Pseudonymizer) -> No
     )
     with pytest.raises(ValueError):
         finish_run(db, run_id, status="running")
+
+
+def test_build_info_overrides_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+    import types as pytypes
+
+    from frog.storage import runs
+
+    module = pytypes.ModuleType("frog._build_info")
+    module.GIT_COMMIT = "abc123"  # type: ignore[attr-defined]
+    module.GIT_DIRTY = True  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "frog._build_info", module)
+    import frog
+
+    monkeypatch.setattr(frog, "_build_info", module, raising=False)
+    assert runs._git_commit() == "abc123-dirty"
+    monkeypatch.delitem(sys.modules, "frog._build_info")
+    monkeypatch.delattr(frog, "_build_info")
+    assert runs._built_commit() is None
