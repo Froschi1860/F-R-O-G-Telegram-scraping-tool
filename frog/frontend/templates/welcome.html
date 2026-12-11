@@ -7,18 +7,26 @@
       <h3>Welcome to the F-R-O-G Telegram scraping tool</h3>
       <section class="content-card">
         <h4>About</h4>
-        <p></p>
-        <h4>The extensive usage manual can be found <a
-            href="https://github.com/Froschi1860/F-R-O-G-Telegram-scraping-tool" target="_blank">here</a>.</h4>
+        <p>F-R-O-G collects messages, comments and engagement from public Telegram channels and groups for
+          research. It measures deletions and edits over time, documents every run, and offers pages to explore,
+          analyse, export and manage the data.</p>
+        <h4>The full user manual is on <a
+            href="https://github.com/Froschi1860/F-R-O-G-Telegram-scraping-tool/blob/main/docs/MANUAL.md"
+            target="_blank">GitHub</a>.</h4>
         <h4>Getting started</h4>
-        <p>To get started sign up on Telegram with your phone number, <a
-            href="https://core.telegram.org/api/obtaining_api_id" target="_blank">get an API ID</a> and register your
-          credentials in the Credentials section. The username is necessarybut can be chosen freely and does not have an
-          effect on the scraping process. After a set of credentials was saved it must be authorized by clicking the
-          respective button. A one-time code is sent via the Telegram app which must be entered in F-R-O-G
-          (Two-Factor-Authorization is not supported as of now). Once authorized successfully, F-R-O-G remembers this
-          state and verifies it for each saved set of credentials on startup. Multiple phone numbers can be used for
-          parallel scraping.</p>
+        <ol>
+          <li>Sign up on Telegram with your phone number and <a href="https://core.telegram.org/api/obtaining_api_id"
+              target="_blank">get an API ID and API hash</a>.</li>
+          <li>In <a href="/credentials/view">Credentials</a>, add your phone number, a username of your choice, API ID
+            and API hash, then click <em>Authorize</em>. Enter the code Telegram sends to your Telegram app and, if
+            your account uses two-step verification, your cloud password. F-R-O-G checks the login on every start,
+            so this is needed only once per account. Several accounts collect in parallel.</li>
+          <li>In <a href="/scraper">Scraper</a>, check the <em>Measurement settings</em> (re-checks, comments,
+            media), add channels and start a scraper job.</li>
+          <li>Look at the data in <a href="/data">Data view</a>, <a href="/analysis/explore">Explore</a>,
+            <a href="/analysis/networks">Networks</a> and <a href="/analysis/diffusion">Diffusion</a>, and export
+            the research dataset for your analysis.</li>
+        </ol>
       </section>
     </section>
   </article>
