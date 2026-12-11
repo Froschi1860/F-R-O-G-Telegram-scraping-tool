@@ -554,10 +554,14 @@ def _value(value: Any) -> str:
 
 
 def to_gexf(network: Network) -> str:
-    """GEXF 1.3 for Gephi (directed; node and edge attributes)."""
+    """GEXF 1.2 for Gephi (directed; node and edge attributes).
+
+    1.2 rather than 1.3: Gephi reads both, but older networkx releases (the
+    newest for Python 3.10) only read 1.1/1.2.
+    """
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
-        '<gexf xmlns="http://gexf.net/1.3" version="1.3">',
+        '<gexf xmlns="http://www.gexf.net/1.2draft" version="1.2">',
         f"  <meta><creator>F-R-O-G {escape(frog.__version__)}</creator></meta>",
         '  <graph defaultedgetype="directed" mode="static">',
         '    <attributes class="node">',
