@@ -1,0 +1,94 @@
+<section class="flex-column content-container-wide" id="browse-section">
+  <h3>Browse and search messages</h3>
+  <section class="content-card">
+    <form id="browse-form" class="browse-filters" autocomplete="off">
+      <div>
+        <label for="browse-channel">Channel or group</label>
+        <select id="browse-channel">
+          <option value="">All channels and groups</option>
+        </select>
+      </div>
+      <div class="browse-search">
+        <label for="browse-q">Search text</label>
+        <input id="browse-q" type="search" placeholder='e.g. impf* "freie wahl" OR freiheit'>
+      </div>
+      <div>
+        <label for="browse-from">From</label>
+        <input id="browse-from" type="date">
+      </div>
+      <div>
+        <label for="browse-to">To</label>
+        <input id="browse-to" type="date">
+      </div>
+      <div>
+        <label for="browse-state">Show</label>
+        <select id="browse-state">
+          <option value="all">All messages</option>
+          <option value="deleted">Deleted or expired</option>
+          <option value="edited">Edited</option>
+          <option value="with_media">With media</option>
+          <option value="forwarded">Forwarded</option>
+          <option value="comments">Comments only</option>
+        </select>
+      </div>
+      <div>
+        <label for="browse-sort">Sort by</label>
+        <select id="browse-sort">
+          <option value="date_desc">Newest first</option>
+          <option value="date_asc">Oldest first</option>
+          <option value="views_desc">Most views</option>
+          <option value="forwards_desc">Most forwards</option>
+          <option value="reactions_desc">Most reactions</option>
+          <option value="relevance">Best match (with search)</option>
+        </select>
+      </div>
+      <div>
+        <label for="browse-page-size">Per page</label>
+        <select id="browse-page-size">
+          <option>25</option>
+          <option selected>50</option>
+          <option>100</option>
+          <option>200</option>
+        </select>
+      </div>
+      <div class="browse-actions">
+        <button id="browse-submit" type="submit">Search</button>
+      </div>
+    </form>
+    <details class="browse-help">
+      <summary>Search syntax</summary>
+      <ul>
+        <li>Several words: messages containing all of them (<code>impfung pflicht</code>).</li>
+        <li>Phrase in quotes: <code>"freie wahl"</code>. Prefix with *: <code>impf*</code> finds impfung, impfen, …</li>
+        <li><code>OR</code> and <code>NOT</code> in capitals: <code>freiheit OR widerstand</code>, <code>impfung NOT corona</code>.</li>
+        <li>Upper/lower case and accents are ignored. Dates are UTC days. Engagement figures are the latest stored snapshot.</li>
+      </ul>
+    </details>
+    <p id="browse-channel-info" class="browse-channel-info"></p>
+    <p id="browse-info" class="response-field"></p>
+    <div class="browse-pager">
+      <button id="browse-prev" type="button" disabled>‹ Previous</button>
+      <span id="browse-page-label"></span>
+      <button id="browse-next" type="button" disabled>Next ›</button>
+    </div>
+    <div class="browse-table-wrap">
+      <table class="browse-table">
+        <thead>
+          <tr>
+            <th>Date (UTC)</th>
+            <th>Channel</th>
+            <th>ID</th>
+            <th>Text</th>
+            <th class="num">Views</th>
+            <th class="num">Fwd</th>
+            <th class="num">React.</th>
+            <th>State</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="browse-body"></tbody>
+      </table>
+    </div>
+  </section>
+  <script type="module" src="{{ url_for('static', filename='browse.js') }}"></script>
+</section>

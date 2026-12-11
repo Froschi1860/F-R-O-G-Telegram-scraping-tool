@@ -1,6 +1,13 @@
 # Application
-telethon
-pytz
+# Telethon moved from GitHub to Codeberg (GitHub repo archived 2026-02-21);
+# releases are still published on PyPI. Pinned for reproducible collections.
+telethon==1.46.0
+# IANA time zone database for zoneinfo (required on Windows)
+tzdata
+# Typed Parquet export (optional at runtime; CSV export works without it)
+pyarrow>=21
+# API hashes in the system credential store (Windows Credential Manager, macOS Keychain)
+keyring>=25
 pywebview
 flask
 flask[async]

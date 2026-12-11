@@ -71,6 +71,8 @@ from .scraper import scraper_route
 from .data_view import data_view_route
 from .authorize_client import authorize_client_route
 from .error_log import error_log_route
+from .data_management import data_management_route
+from .analysis import analysis_route
 
 app.register_blueprint(credentials_route, url_prefix="/credentials")
 app.register_blueprint(name_id_map_route, url_prefix="/name-id-map")
@@ -78,3 +80,5 @@ app.register_blueprint(scraper_route, url_prefix="/scraper")
 app.register_blueprint(data_view_route, url_prefix="/data")
 app.register_blueprint(authorize_client_route, url_prefix="/authorize-client")
 app.register_blueprint(error_log_route, url_prefix="/error-log")
+app.register_blueprint(data_management_route, url_prefix="/data-management")
+app.register_blueprint(analysis_route, url_prefix="/analysis")
