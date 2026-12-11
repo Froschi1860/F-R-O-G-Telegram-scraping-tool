@@ -1,0 +1,67 @@
+{% extends "index.html" %}
+{% block main %}
+<main>
+  <h2>Diffusion: how posts spread</h2>
+  <article class="flex-row">
+    <section class="flex-column content-container-wide">
+      <section class="content-card">
+        <p>
+          A <em>cascade</em> is one original post together with all forwarded copies of it in your
+          collected chats. Telegram names the original channel in every forward, not the chat a copy was
+          taken from, so FROG shows <strong>who</strong> picked up a post and <strong>when</strong>, but
+          not along which path. Only copies in collected chats are counted; where FROG collected the
+          original, Telegram's own forward count (all chats) is shown for comparison.
+        </p>
+        <form id="df-form" class="browse-filters">
+          <div><label for="df-from">Original published from</label><input id="df-from" type="date"></div>
+          <div><label for="df-to">to</label><input id="df-to" type="date"></div>
+          <div><label for="df-min">Min. copies</label><input id="df-min" type="number" min="1" value="2"></div>
+          <div><label><input type="checkbox" id="df-self"> count copies in the original channel itself</label></div>
+          <div class="browse-actions">
+            <button id="df-show" type="submit">Show cascades</button>
+            <button id="df-export" type="button">Export (CSV)</button>
+          </div>
+        </form>
+        <p id="df-info" class="response-field"></p>
+        <div id="df-summary" class="dm-facts"></div>
+      </section>
+    </section>
+
+    <section class="flex-column content-container-wide">
+      <h3>Largest cascades</h3>
+      <section class="content-card">
+        <div class="browse-table-wrap">
+          <table class="browse-table">
+            <thead>
+              <tr>
+                <th>Original</th><th>Published (UTC)</th><th class="num">Copies</th><th class="num">Chats</th>
+                <th class="num">First copy after</th><th class="num">50 % after</th><th class="num">90 % after</th>
+                <th class="num">Telegram forwards</th><th>First spreader</th><th>Text</th>
+              </tr>
+            </thead>
+            <tbody id="df-table"></tbody>
+          </table>
+        </div>
+        <div id="df-detail"></div>
+      </section>
+    </section>
+
+    <section class="flex-column content-container-wide">
+      <h3>Early spreaders</h3>
+      <section class="content-card">
+        <p>Chats that forward posts early. "First" counts cascades in which the chat was the first of the collected chats to forward the post.</p>
+        <div class="browse-table-wrap">
+          <table class="browse-table">
+            <thead>
+              <tr><th>Chat</th><th class="num">Copies</th><th class="num">Cascades</th><th class="num">First</th>
+                <th class="num">First (share)</th><th class="num">Median lag</th></tr>
+            </thead>
+            <tbody id="df-adopters"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+  </article>
+  <script type="module" src="{{ url_for('static', filename='diffusion.js') }}"></script>
+</main>
+{% endblock %}

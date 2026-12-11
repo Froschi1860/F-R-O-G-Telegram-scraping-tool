@@ -346,6 +346,11 @@ GUI_1B_SCRIPT = textwrap.dedent("""
     result["sb_waves"] = client.get("/analysis/snowball/waves").get_json()["waves"]
     result["sb_background"] = client.post("/analysis/snowball/add-to-background", json={"refs": ["@x"]}).status_code
     result["sb_page"] = "snowball.js" in client.get("/analysis/networks").get_data(as_text=True)
+    result["df_page"] = "diffusion.js" in client.get("/analysis/diffusion").get_data(as_text=True)
+    result["df"] = client.get("/analysis/cascades?min_size=1").get_json()["summary"]["cascades"] >= 0
+    result["df_bad"] = client.get("/analysis/cascades?min_size=0").status_code
+    result["df_missing"] = client.get("/analysis/cascade?key=1:1").status_code
+    result["df_export"] = client.post("/analysis/cascades/export", json={}).status_code
     dm_page = client.get("/data-management/").get_data(as_text=True)
     result["dm_page"] = "dataManagement.js" in dm_page and "Data management" in dm_page
     result["dm_overview"] = client.get("/data-management/overview").get_json()["facts"]["messages"]
@@ -399,6 +404,12 @@ def test_gui_monitoring_and_measurement_settings(tmp_path: Path) -> None:
     assert result["sb_waves"] == []
     assert result["sb_background"] == 404
     assert result["sb_page"] is True
+    assert result["df_page"] is True and result["df"] is True
+    assert (result["df_bad"], result["df_missing"], result["df_export"]) == (
+        400,
+        404,
+        201,
+    )
     assert result["dm_page"] is True
     assert result["dm_overview"] >= 1
     assert result["dm_report"] is True

@@ -36,6 +36,12 @@ from frog.storage.legacy_tinydb import import_legacy_tinydb
 from frog.storage.messages import DEFAULT_RECHECK_HOURS
 from frog.storage.privacy import KEY_MODES, ExportPrivacy, ExportPrivacyError
 from frog.storage.dmp import StoragePaths, data_management_report, write_report
+from frog.analysis.diffusion import (
+    DiffusionError,
+    DiffusionOptions,
+    build_cascades,
+    export_diffusion,
+)
 from frog.analysis.networks import (
     NetworkError,
     NetworkOptions,
@@ -342,6 +348,32 @@ def _snowball(args: argparse.Namespace) -> int:
     return 0
 
 
+def _diffusion(args: argparse.Namespace) -> int:
+    try:
+        options = DiffusionOptions(
+            date_from=args.date_from,
+            date_to=args.date_to,
+            min_size=args.min_size,
+            include_self=args.include_self,
+        )
+    except DiffusionError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    db = Database(args.db)
+    try:
+        diffusion = build_cascades(db, options)
+        args.out.mkdir(parents=True, exist_ok=True)
+        folder = export_diffusion(db, diffusion, args.out)
+    finally:
+        db.close()
+    summary = diffusion.summary()
+    print(
+        f"{summary['cascades']} cascades, {summary['copies']} copies in "
+        f"{summary['adopting_chats']} chat(s) written to {folder}"
+    )
+    return 0
+
+
 def _network(args: argparse.Namespace) -> int:
     try:
         options = NetworkOptions(
@@ -506,6 +538,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--report", action="store_true", help="print the methods text of all waves"
     )
     snowball.set_defaults(handler=_snowball)
+
+    diffusion = sub.add_parser(
+        "diffusion", help="forward cascades (size, reach, timing, early spreaders)"
+    )
+    diffusion.add_argument("--db", type=Path, required=True)
+    diffusion.add_argument("--out", type=Path, required=True)
+    diffusion.add_argument("--from", dest="date_from", type=date.fromisoformat)
+    diffusion.add_argument("--to", dest="date_to", type=date.fromisoformat)
+    diffusion.add_argument("--min-size", type=int, default=2)
+    diffusion.add_argument("--include-self", action="store_true")
+    diffusion.set_defaults(handler=_diffusion)
 
     network = sub.add_parser(
         "network", help="channel network (forwards, links, mentions) for Gephi/R"

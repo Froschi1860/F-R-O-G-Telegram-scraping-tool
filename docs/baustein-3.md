@@ -100,3 +100,37 @@ Methodische Hinweise: Schneeballstichproben bilden das Verweisnetz der Startkan�
 ab, keine Grundgesamtheit. Startkanäle, Regel und Zahl der Wellen bestimmen das
 Ergebnis und gehören in den Methodenteil. Weiterleitungen sind ein stärkeres Signal
 als Erwähnungen, die auch Kritik oder Abgrenzung sein können.
+
+## 3. Diffusion und Kaskaden (Patch 0020)
+
+Neue Seite **Diffusion**, CLI `python -m frog diffusion --db … --out …`.
+
+Eine **Kaskade** ist ein Originalpost (Kanal + Post-ID) mit allen weitergeleiteten
+Kopien in den erhobenen Chats. Gemessen werden:
+
+| Kennzahl | Bedeutung |
+|---|---|
+| `size` | Zahl der Kopien in erhobenen Chats |
+| `reach` | Zahl verschiedener Chats mit Kopie |
+| `lag_first_h` | Stunden von der Veröffentlichung bis zur ersten Kopie |
+| `lag_50pct_h`, `lag_90pct_h` | Stunden, bis 50 % bzw. 90 % der Kopien existierten (Nearest-Rank) |
+| `duration_h` | Stunden bis zur letzten Kopie |
+| `first_spreader` | erster erhobener Chat, der weiterleitete |
+| `original_forwards_reported` | Telegrams eigene Weiterleitungszahl des Originals (alle Chats), falls FROG das Original erhoben hat |
+
+Pro Chat (`adopters.csv`, Tabelle „Early spreaders“): Kopien, Kaskaden, wie oft
+erster Verbreiter (absolut und Anteil), mediane Verzögerung.
+
+**Wichtige Grenze:** Telegrams Weiterleitungs-Kopf nennt immer den
+**ursprünglichen** Kanal, nicht den Chat, aus dem weitergeleitet wurde. Der
+Verbreitungsweg (wer von wem) ist deshalb nicht beobachtbar; Kaskaden sind
+Mengen von Übernehmenden mit Zeitpunkten („Stern“). Maße wie strukturelle
+Viralität lassen sich daraus nicht berechnen. Gezählt werden nur Kopien in
+erhobenen Chats; vor der Erhebung gelöschte Kopien fehlen. Der Vergleich mit
+Telegrams eigener Weiterleitungszahl zeigt, welcher Anteil der Verbreitung in
+der eigenen Stichprobe sichtbar ist.
+
+Filter: Veröffentlichungszeitraum des Originals, Mindestzahl Kopien (Standard 2),
+Kopien im Ursprungskanal selbst ein/aus. Export: `cascades.csv`,
+`cascade_copies.csv` (jede Kopie mit Rang und Verzögerung), `adopters.csv`,
+`manifest.json`, README.

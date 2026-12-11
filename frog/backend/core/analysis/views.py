@@ -20,6 +20,15 @@ from frog.analysis.snowball import (
     snowball_methods,
     waves,
 )
+from frog.analysis.diffusion import (
+    DiffusionError,
+    DiffusionOptions,
+    adopter_stats,
+    build_cascades,
+    cascade_detail,
+    chat_titles,
+    export_diffusion,
+)
 from frog.background import BackgroundJob, load_job, save_job
 from frog.backend.core.db import sqlite_db
 from frog.backend.core.globals import scrape_handler
@@ -195,3 +204,79 @@ def analysis_snowball_add_to_background():
         )
     )
     return jsonify({"refs": list(merged), "added": len(merged) - len(job.refs)})
+
+
+# Diffusion ---------------------------------------------------------------------
+
+
+def _diffusion_options() -> DiffusionOptions:
+    def day(name: str):
+        value = request.values.get(name)
+        return datetime.date.fromisoformat(value) if value else None
+
+    sources = [int(v) for v in request.values.getlist("source") if v.strip()]
+    return DiffusionOptions(
+        date_from=day("from"),
+        date_to=day("to"),
+        min_size=int(request.values.get("min_size", 2)),
+        source_channel_ids=tuple(sources),
+        include_self=_flag("include_self", False),
+    )
+
+
+@analysis_route.route("/diffusion")
+def analysis_diffusion_page():
+    return render_template(
+        "diffusion.html", active_scrapers=scrape_handler.any_active_scraper()
+    )
+
+
+@analysis_route.route("/cascades")
+def analysis_cascades():
+    try:
+        diffusion = build_cascades(sqlite_db, _diffusion_options())
+    except (DiffusionError, ValueError) as e:
+        return make_response({"message": f"Invalid options: {e}"}, 400)
+    titles = chat_titles(sqlite_db)
+    cascades = []
+    for cascade in diffusion.cascades[:200]:
+        row = cascade.summary()
+        row["source_title"] = titles.get(cascade.source_channel_id)
+        row["first_spreader_title"] = titles.get(row["first_spreader"])
+        cascades.append(row)
+    adopters = [
+        {**row, "title": titles.get(row["channel_id"])}
+        for row in adopter_stats(diffusion)[:100]
+    ]
+    return jsonify(
+        {"summary": diffusion.summary(), "cascades": cascades, "adopters": adopters}
+    )
+
+
+@analysis_route.route("/cascade")
+def analysis_cascade():
+    try:
+        diffusion = build_cascades(sqlite_db, _diffusion_options())
+    except (DiffusionError, ValueError) as e:
+        return make_response({"message": f"Invalid options: {e}"}, 400)
+    detail = cascade_detail(diffusion, request.values.get("key", ""))
+    if detail is None:
+        return make_response({"message": "Cascade not found."}, 404)
+    titles = chat_titles(sqlite_db)
+    for copy in detail["copies"]:
+        copy["title"] = titles.get(copy["channel_id"])
+    detail["source_title"] = titles.get(detail["source_channel_id"])
+    return jsonify(detail)
+
+
+@analysis_route.route("/cascades/export", methods=["POST"])
+def analysis_cascades_export():
+    try:
+        diffusion = build_cascades(sqlite_db, _diffusion_options())
+    except (DiffusionError, ValueError) as e:
+        return make_response({"message": f"Invalid options: {e}"}, 400)
+    try:
+        folder = export_diffusion(sqlite_db, diffusion, output_dir)
+    except FileNotFoundError:
+        return make_response({"message": "Output directory does not exist."}, 409)
+    return make_response({"path": str(folder), "summary": diffusion.summary()}, 201)
