@@ -355,9 +355,11 @@ class LoginManager:
         return status
 
     def _expire_idle(self) -> None:
+        # ">=": on Windows the monotonic clock advances in ~16 ms steps, so two
+        # calls can see the same time; idle_seconds=0 must still expire.
         now = time.monotonic()
         with self._lock:
-            stale = [s for s in self._sessions.values() if now - s.touched > self._idle]
+            stale = [s for s in self._sessions.values() if now - s.touched >= self._idle]
             for session in stale:
                 self._sessions.pop(session.phone, None)
         for session in stale:
