@@ -1,0 +1,65 @@
+# Baustein 3: Netzwerke, Schneeballstichproben, Diffusion, Exploration
+
+## 1. Kanalnetzwerke (Patch 0018)
+
+Neue Seite **Networks** in der Navigation, CLI `python -m frog network`.
+
+### Was ist ein Knoten, was eine Kante?
+
+* **Knoten** sind Kanäle und Gruppen, nie einzelne Nutzer:innen.
+* **Kanten** entstehen aus den gespeicherten Nachrichten der erhobenen Chats:
+  * `forward`: Eine Nachricht in A ist eine Weiterleitung eines Posts aus B.
+  * `link`: Eine Nachricht in A enthält einen Telegram-Link auf B
+    (`t.me/B`, `t.me/B/123`, `t.me/c/<ID>/…`). Einladungslinks (`t.me/+…`) lassen
+    sich keinem Chat zuordnen und werden ignoriert.
+  * `mention`: Eine Nachricht in A erwähnt `@B`. Benutzernamen, die FROG als
+    Personen kennt, werden verworfen; unbekannte Namen erscheinen als Knoten
+    `@name` mit `kind = unresolved` (abschaltbar).
+* **Richtung:** Jede Kante zeigt **vom verweisenden Chat (A) auf den Chat, auf den
+  verwiesen wird (B)**: wer wen verstärkt, zitiert oder empfiehlt. Für
+  Diffusionsanalysen („Inhalte fließen von B nach A“) die Kanten umdrehen.
+* **Gewicht** = Zahl der Nachrichten. Eine Nachricht zählt pro Ziel und Typ einmal,
+  auch wenn sie `@B` und `t.me/B` enthält. `first_utc`/`last_utc` geben die erste
+  und letzte solche Nachricht an.
+* Selbstverweise (ein Kanal leitet eigene Posts weiter) sind standardmäßig
+  ausgeschlossen.
+
+### Interpretation
+
+Nur erhobene Chats können Ausgangspunkt von Kanten sein. Graue Knoten wurden
+referenziert, aber nicht erhoben: ihre eigenen Verweise sind unbekannt, ihre
+Out-Degree ist deshalb immer 0. Das ist bei Zentralitätsmaßen zu berücksichtigen
+(ggf. „only between collected chats“ wählen).
+
+| Maß | Bedeutung |
+|---|---|
+| `in_degree` | Zahl der erhobenen Chats, die auf den Chat verweisen |
+| `in_strength` | Zahl der Nachrichten, die auf den Chat verweisen |
+| `out_degree`, `out_strength` | entsprechend ausgehend |
+| `pagerank` | Aufmerksamkeit unter Berücksichtigung, wer verweist (gewichtet, Dämpfung 0,85) |
+| `betweenness` | Brückenposition (gerichtet, ungewichtet, normiert) |
+| `component` | schwach zusammenhängende Komponente (1 = größte) |
+
+Netzwerkebene: Dichte, Reziprozität (Anteil der Kantenpaare in beide Richtungen),
+Zahl der Komponenten. PageRank und Betweenness sind gegen networkx getestet.
+
+### Filter
+
+Kantentypen, Zeitraum (Datum der verweisenden Nachricht), Mindestgewicht, nur
+Kanten zwischen erhobenen Chats, unbekannte @Namen ein/aus.
+
+### Export
+
+„Export for Gephi / R“ bzw. `python -m frog network --db … --out …` schreibt einen
+Ordner `frog_network_<Zeit>` mit `nodes.csv`, `edges.csv`, `network.gexf` (Gephi),
+`network.graphml` (igraph, networkx, yEd), `manifest.json` (Optionen, Kennzahlen)
+und einer README. In R:
+
+```r
+library(igraph)
+nodes <- read.csv("nodes.csv"); edges <- read.csv("edges.csv")
+g <- graph_from_data_frame(edges, directed = TRUE, vertices = nodes)
+```
+
+Die Grafik in FROG zeigt die 150 zentralsten Chats (nach PageRank); Tabelle und
+Export enthalten alle.

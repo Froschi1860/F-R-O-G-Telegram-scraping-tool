@@ -333,6 +333,12 @@ GUI_1B_SCRIPT = textwrap.dedent("""
     result["detail"] = client.get("/data/message?channel_id=1001&message_id=1").get_json()["message"]["text"]
     result["detail_missing"] = client.get("/data/message?channel_id=1001&message_id=999").status_code
     result["overview"] = [c["channel_id"] for c in client.get("/data/channels-overview").get_json()["channels"]]
+    net_page = client.get("/analysis/networks").get_data(as_text=True)
+    result["net_page"] = "networks.js" in net_page and "/analysis/networks" in net_page
+    net = client.get("/analysis/network?types=forward,link,mention").get_json()
+    result["net"] = [net["summary"]["nodes"] >= 0, "graph" in net]
+    result["net_bad"] = client.get("/analysis/network?types=likes").status_code
+    result["net_export"] = client.post("/analysis/network/export?types=forward", json={}).status_code
     dm_page = client.get("/data-management/").get_data(as_text=True)
     result["dm_page"] = "dataManagement.js" in dm_page and "Data management" in dm_page
     result["dm_overview"] = client.get("/data-management/overview").get_json()["facts"]["messages"]
@@ -376,6 +382,10 @@ def test_gui_monitoring_and_measurement_settings(tmp_path: Path) -> None:
     assert result["detail"] == "first"
     assert result["detail_missing"] == 404
     assert result["overview"] == [1001]
+    assert result["net_page"] is True
+    assert result["net"] == [True, True]
+    assert result["net_bad"] == 400
+    assert result["net_export"] == 201
     assert result["dm_page"] is True
     assert result["dm_overview"] >= 1
     assert result["dm_report"] is True

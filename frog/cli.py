@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import csv
+from datetime import date
 import os
 import sys
 from collections.abc import Callable, Sequence
@@ -35,6 +36,12 @@ from frog.storage.legacy_tinydb import import_legacy_tinydb
 from frog.storage.messages import DEFAULT_RECHECK_HOURS
 from frog.storage.privacy import KEY_MODES, ExportPrivacy, ExportPrivacyError
 from frog.storage.dmp import StoragePaths, data_management_report, write_report
+from frog.analysis.networks import (
+    NetworkError,
+    NetworkOptions,
+    build_network,
+    export_network,
+)
 from frog.collection.resolve import resolve_refs
 from frog.storage.quality import channel_quality
 from frog.storage.retention import (
@@ -275,6 +282,35 @@ def _retention(args: argparse.Namespace) -> int:
     return 0
 
 
+def _network(args: argparse.Namespace) -> int:
+    try:
+        options = NetworkOptions(
+            edge_types=tuple(t.strip() for t in args.types.split(",") if t.strip()),
+            date_from=args.date_from,
+            date_to=args.date_to,
+            collected_only=args.collected_only,
+            include_unresolved=not args.no_unresolved,
+            min_weight=args.min_weight,
+            self_loops=args.self_loops,
+        )
+    except NetworkError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    db = Database(args.db)
+    try:
+        network = build_network(db, options)
+    finally:
+        db.close()
+    args.out.mkdir(parents=True, exist_ok=True)
+    folder = export_network(network, args.out)
+    summary = network.summary()
+    print(
+        f"{summary['nodes']} nodes, {summary['edges']} edges "
+        f"({summary['collected_nodes']} collected chats) written to {folder}"
+    )
+    return 0
+
+
 def _background_main() -> int:
     from frog.background import main as background_main
 
@@ -388,6 +424,22 @@ def build_parser() -> argparse.ArgumentParser:
     retention.add_argument("--apply", action="store_true")
     retention.add_argument("--confirm", help="must be DELETE together with --apply")
     retention.set_defaults(handler=_retention)
+
+    network = sub.add_parser(
+        "network", help="channel network (forwards, links, mentions) for Gephi/R"
+    )
+    network.add_argument("--db", type=Path, required=True)
+    network.add_argument("--out", type=Path, required=True)
+    network.add_argument(
+        "--types", default="forward,link,mention", help="comma-separated edge types"
+    )
+    network.add_argument("--from", dest="date_from", type=date.fromisoformat)
+    network.add_argument("--to", dest="date_to", type=date.fromisoformat)
+    network.add_argument("--collected-only", action="store_true")
+    network.add_argument("--no-unresolved", action="store_true")
+    network.add_argument("--min-weight", type=int, default=1)
+    network.add_argument("--self-loops", action="store_true")
+    network.set_defaults(handler=_network)
 
     background = sub.add_parser(
         "background-run",

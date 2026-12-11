@@ -1,0 +1,75 @@
+{% extends "index.html" %}
+{% block main %}
+<main>
+  <h2>Channel networks</h2>
+  <article class="flex-row">
+    <section class="flex-column content-container-wide">
+      <section class="content-card">
+        <p>
+          Nodes are channels and groups. An edge points from the chat that <strong>refers</strong> to
+          another chat to the chat it refers to: it <em>forwards</em> its posts, <em>links</em> to it
+          (t.me/…) or <em>mentions</em> it (@name). Weight = number of messages. Only chats you collected
+          can be sources; grey nodes were referenced but not collected, so their own references are unknown.
+        </p>
+        <form id="net-form" class="browse-filters">
+          <fieldset>
+            <legend>Edges</legend>
+            <label><input type="checkbox" class="net-type" value="forward" checked> forwards</label>
+            <label><input type="checkbox" class="net-type" value="link" checked> links</label>
+            <label><input type="checkbox" class="net-type" value="mention" checked> mentions</label>
+          </fieldset>
+          <div><label for="net-from">From</label><input id="net-from" type="date"></div>
+          <div><label for="net-to">To</label><input id="net-to" type="date"></div>
+          <div><label for="net-min">Min. messages per edge</label><input id="net-min" type="number" min="1" value="1"></div>
+          <div>
+            <label><input type="checkbox" id="net-collected"> only between collected chats</label>
+            <label><input type="checkbox" id="net-unresolved" checked> include unknown @names</label>
+          </div>
+          <div class="browse-actions">
+            <button id="net-show" type="submit">Show network</button>
+            <button id="net-export" type="button">Export for Gephi / R</button>
+          </div>
+        </form>
+        <p id="net-info" class="response-field"></p>
+        <div id="net-summary" class="dm-facts"></div>
+      </section>
+    </section>
+
+    <section class="flex-column content-container-wide">
+      <h3>Graph</h3>
+      <section class="content-card">
+        <div class="net-legend">
+          <span><i class="dot dot-collected"></i> collected</span>
+          <span><i class="dot dot-other"></i> referenced, not collected</span>
+          <span><i class="dot dot-unresolved"></i> unknown @name</span>
+          <span><i class="line line-forward"></i> forward</span>
+          <span><i class="line line-link"></i> link</span>
+          <span><i class="line line-mention"></i> mention</span>
+          <span>Node size: PageRank. Click a node for details.</span>
+        </div>
+        <svg id="net-graph" class="net-graph" viewBox="0 0 1000 640" role="img" aria-label="Channel network"></svg>
+        <p id="net-node" class="browse-channel-info"></p>
+      </section>
+    </section>
+
+    <section class="flex-column content-container-wide">
+      <h3>Most central chats</h3>
+      <section class="content-card">
+        <div class="browse-table-wrap">
+          <table class="browse-table">
+            <thead>
+              <tr>
+                <th>#</th><th>Chat</th><th>Type</th><th>Collected</th>
+                <th class="num">Referred to by (chats)</th><th class="num">Referred to (messages)</th>
+                <th class="num">Refers to (chats)</th><th class="num">PageRank</th><th class="num">Betweenness</th>
+              </tr>
+            </thead>
+            <tbody id="net-table"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+  </article>
+  <script type="module" src="{{ url_for('static', filename='networks.js') }}"></script>
+</main>
+{% endblock %}

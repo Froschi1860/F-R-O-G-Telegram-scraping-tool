@@ -807,3 +807,79 @@ button {}
 .login-show {
   font-size: 0.85rem;
 }
+
+/* Networks ---------------------------------------------------------------- */
+
+.net-graph {
+  width: 100%;
+  height: auto;
+  background: #fbfdf8;
+  border: 1px solid #e3e8dc;
+  border-radius: 6px;
+}
+
+.net-graph .net-node {
+  cursor: pointer;
+}
+
+.net-graph circle {
+  stroke: #ffffff;
+  stroke-width: 1.5;
+}
+
+.net-label {
+  font-size: 11px;
+  fill: #26331f;
+  paint-order: stroke;
+  stroke: #fbfdf8;
+  stroke-width: 3px;
+}
+
+.dot-collected {
+  fill: #4f9e3d;
+}
+
+.dot-other {
+  fill: #9aa39a;
+}
+
+.dot-unresolved {
+  fill: #e6e9e3;
+  stroke: #9aa39a !important;
+  stroke-dasharray: 2 2;
+}
+
+.net-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  font-size: 0.85rem;
+  margin-bottom: 0.5rem;
+}
+
+.net-legend .dot.dot-collected { background: #4f9e3d; }
+.net-legend .dot.dot-other { background: #9aa39a; }
+.net-legend .dot.dot-unresolved { background: #e6e9e3; border: 1px dashed #9aa39a; }
+
+.net-legend .dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+
+.net-legend .line {
+  display: inline-block;
+  width: 18px;
+  height: 3px;
+  vertical-align: middle;
+}
+
+.line-forward { background: #4f9e3d; }
+.line-link { background: #3d6fb0; }
+.line-mention { background: #c27b1d; }
+
+.browse-table tr[data-id] {
+  cursor: pointer;
+}

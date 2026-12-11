@@ -5,5 +5,8 @@ tzdata
 pyarrow>=21
 pandas
 keyring>=25
+# Reference implementations to verify FROG's network metrics
+networkx
+scipy
 pytest>=8
 mypy>=1.10
