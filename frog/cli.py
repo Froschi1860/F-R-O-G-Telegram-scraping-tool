@@ -36,6 +36,8 @@ from frog.storage.legacy_tinydb import import_legacy_tinydb
 from frog.storage.messages import DEFAULT_RECHECK_HOURS
 from frog.storage.privacy import KEY_MODES, ExportPrivacy, ExportPrivacyError
 from frog.storage.dmp import StoragePaths, data_management_report, write_report
+from frog.analysis.explore import ExploreError, ExploreOptions, export_overview
+from frog.analysis.text_recipes import copy_recipes
 from frog.analysis.diffusion import (
     DiffusionError,
     DiffusionOptions,
@@ -374,6 +376,35 @@ def _diffusion(args: argparse.Namespace) -> int:
     return 0
 
 
+def _explore(args: argparse.Namespace) -> int:
+    try:
+        options = ExploreOptions(
+            channel_ids=tuple(args.chat or ()),
+            date_from=args.date_from,
+            date_to=args.date_to,
+            bucket=args.bucket,
+            top=args.top,
+            include_comments=args.include_comments,
+        )
+    except ExploreError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    db = Database(args.db)
+    try:
+        args.out.mkdir(parents=True, exist_ok=True)
+        folder = export_overview(db, options, args.out)
+    finally:
+        db.close()
+    print(f"Exploration tables written to {folder}")
+    return 0
+
+
+def _recipes(args: argparse.Namespace) -> int:
+    folder = copy_recipes(args.out)
+    print(f"Text-analysis recipes (R and Python) copied to {folder}")
+    return 0
+
+
 def _network(args: argparse.Namespace) -> int:
     try:
         options = NetworkOptions(
@@ -549,6 +580,25 @@ def build_parser() -> argparse.ArgumentParser:
     diffusion.add_argument("--min-size", type=int, default=2)
     diffusion.add_argument("--include-self", action="store_true")
     diffusion.set_defaults(handler=_diffusion)
+
+    explore = sub.add_parser(
+        "explore", help="activity over time, posting times, top domains/hashtags"
+    )
+    explore.add_argument("--db", type=Path, required=True)
+    explore.add_argument("--out", type=Path, required=True)
+    explore.add_argument("--chat", type=int, action="append", help="chat id (repeat)")
+    explore.add_argument("--from", dest="date_from", type=date.fromisoformat)
+    explore.add_argument("--to", dest="date_to", type=date.fromisoformat)
+    explore.add_argument("--bucket", choices=("day", "week", "month"), default="day")
+    explore.add_argument("--top", type=int, default=20)
+    explore.add_argument("--include-comments", action="store_true")
+    explore.set_defaults(handler=_explore)
+
+    recipes = sub.add_parser(
+        "recipes", help="copy the R/Python text-analysis recipes into a folder"
+    )
+    recipes.add_argument("out", type=Path)
+    recipes.set_defaults(handler=_recipes)
 
     network = sub.add_parser(
         "network", help="channel network (forwards, links, mentions) for Gephi/R"

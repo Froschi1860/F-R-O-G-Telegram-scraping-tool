@@ -883,3 +883,42 @@ button {}
 .browse-table tr[data-id] {
   cursor: pointer;
 }
+
+/* Explore page */
+.explore-chart {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.explore-pair {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: 1.5rem;
+  margin-top: 1rem;
+}
+
+.explore-tops {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 1rem 1.5rem;
+}
+
+.explore-legend {
+  display: flex;
+  gap: 1rem;
+  font-size: 0.85rem;
+  margin-bottom: 0.25rem;
+}
+
+.explore-legend i {
+  display: inline-block;
+  width: 0.8rem;
+  height: 0.8rem;
+  margin-right: 0.3rem;
+  vertical-align: -0.1rem;
+}
+
+#ex-chats {
+  min-width: 16rem;
+}

@@ -8,5 +8,7 @@ keyring>=25
 # Reference implementations to verify FROG's network metrics
 networkx
 scipy
+# Runs the Python text-analysis recipes in the tests
+scikit-learn
 pytest>=8
 mypy>=1.10

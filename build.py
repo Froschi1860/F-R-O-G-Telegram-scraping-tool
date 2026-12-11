@@ -60,6 +60,9 @@ def main():
                 "--noconsole",
                 "--add-data",
                 f"frog/frontend{os.pathsep}frog/frontend",
+                # R/Python text-analysis recipes copied into every export
+                "--add-data",
+                f"frog/analysis/recipes{os.pathsep}frog/analysis/recipes",
                 # zoneinfo loads the IANA database from the tzdata package on
                 # Windows; PyInstaller cannot detect that import by itself.
                 "--hidden-import",

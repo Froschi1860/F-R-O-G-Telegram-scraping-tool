@@ -1,0 +1,58 @@
+{% extends "index.html" %}
+{% block main %}
+<main>
+  <h2>Explore: what the collected chats post</h2>
+  <article class="flex-row">
+    <section class="flex-column content-container-wide">
+      <section class="content-card">
+        <p>
+          A first look at the data before an analysis: activity over time, posting times, and the most
+          frequent link domains, hashtags, forward sources and @mentions. Times are UTC. Comments
+          (messages of linked discussion groups) are left out unless you include them or select a
+          group. For text analysis, every dataset export (Data management) contains a folder
+          <code>recipes</code> with ready-made R and Python scripts: word frequencies, keywords,
+          topic model, dictionary and term trends.
+        </p>
+        <form id="ex-form" class="browse-filters">
+          <div><label for="ex-chats">Chats (none = all)</label><select id="ex-chats" multiple size="5"></select></div>
+          <div><label for="ex-from">From</label><input id="ex-from" type="date"></div>
+          <div><label for="ex-to">to</label><input id="ex-to" type="date"></div>
+          <div><label for="ex-bucket">Per</label>
+            <select id="ex-bucket"><option value="day">day</option><option value="week">week</option><option value="month">month</option></select></div>
+          <div><label for="ex-top">Top</label><input id="ex-top" type="number" min="1" max="500" value="20"></div>
+          <div><label><input type="checkbox" id="ex-comments"> include comments</label></div>
+          <div class="browse-actions">
+            <button id="ex-show" type="submit">Show</button>
+            <button id="ex-export" type="button">Export (CSV)</button>
+          </div>
+        </form>
+        <p id="ex-info" class="response-field"></p>
+        <div id="ex-totals" class="dm-facts"></div>
+      </section>
+    </section>
+
+    <section class="flex-column content-container-wide">
+      <h3>Activity</h3>
+      <section class="content-card">
+        <div id="ex-activity"></div>
+        <div class="explore-pair">
+          <div><h4>Hour of day (UTC)</h4><div id="ex-hours"></div></div>
+          <div><h4>Weekday (UTC)</h4><div id="ex-weekdays"></div></div>
+        </div>
+      </section>
+    </section>
+
+    <section class="flex-column content-container-wide">
+      <h3>Most frequent</h3>
+      <section class="content-card explore-tops">
+        <div><h4>Link domains</h4><table class="browse-table"><thead><tr><th>Domain</th><th class="num">Posts</th><th class="num">Chats</th></tr></thead><tbody id="ex-domains"></tbody></table></div>
+        <div><h4>Hashtags</h4><table class="browse-table"><thead><tr><th>Tag</th><th class="num">Posts</th><th class="num">Chats</th></tr></thead><tbody id="ex-hashtags"></tbody></table></div>
+        <div><h4>Forwarded from</h4><table class="browse-table"><thead><tr><th>Channel</th><th class="num">Posts</th><th class="num">Chats</th></tr></thead><tbody id="ex-sources"></tbody></table></div>
+        <div><h4>@mentions</h4><table class="browse-table"><thead><tr><th>Username</th><th class="num">Posts</th><th class="num">Chats</th></tr></thead><tbody id="ex-mentions"></tbody></table></div>
+        <div><h4>Media</h4><table class="browse-table"><thead><tr><th>Type</th><th class="num">Posts</th></tr></thead><tbody id="ex-media"></tbody></table></div>
+      </section>
+    </section>
+  </article>
+  <script type="module" src="{{ url_for('static', filename='explore.js') }}"></script>
+</main>
+{% endblock %}

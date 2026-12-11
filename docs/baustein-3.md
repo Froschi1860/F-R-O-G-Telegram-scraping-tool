@@ -134,3 +134,55 @@ Filter: Veröffentlichungszeitraum des Originals, Mindestzahl Kopien (Standard 2
 Kopien im Ursprungskanal selbst ein/aus. Export: `cascades.csv`,
 `cascade_copies.csv` (jede Kopie mit Rang und Verzögerung), `adopters.csv`,
 `manifest.json`, README.
+
+## 4. Exploration und Textrezepte (Patch 0021)
+
+### Explore-Seite
+
+Ein erster Blick auf die Daten vor der eigentlichen Analyse, vollständig aus
+SQL-Aggregationen (auch bei großen Datenbanken schnell):
+
+- Kennzahlen: Beiträge, Chats, Zeitraum, Anteile mit Text, weitergeleitet,
+  mit Links, mit Medien, bearbeitet/gelöscht.
+- Aktivität pro Tag, Woche (Montag als Wochenbeginn) oder Monat, mit
+  weitergeleiteten und später gelöschten Beiträgen und dem Median der Aufrufe
+  (letzter gespeicherter Snapshot).
+- Posting-Zeiten nach Stunde und Wochentag, **in UTC**. Für Aussagen über
+  Tagesrhythmen ggf. in die Ortszeit des Feldes umrechnen.
+- Häufigste Link-Domains (Telegram-Links ausgenommen, die stehen im Netzwerk),
+  Hashtags/Cashtags, Weiterleitungsquellen, @Erwähnungen und Medientypen.
+  „Posts“ zählt jeden Beitrag einmal, „Chats“ die Zahl der Chats.
+
+Kommentare (Nachrichten verknüpfter Diskussionsgruppen) sind standardmäßig
+ausgeschlossen, damit Kanal- und Kommentarkommunikation nicht vermischt
+werden; einschließen per Häkchen oder durch Auswahl der Gruppe. Export:
+`activity.csv`, `hours_utc.csv`, `weekdays.csv`, `domains.csv`,
+`hashtags.csv`, `forward_sources.csv`, `mentions.csv`, `media.csv`,
+`manifest.json`, README. Kommandozeile: `frog explore --db … --out …`.
+
+### Textrezepte (R und Python)
+
+Jeder Datensatz-Export enthält den Ordner `recipes` mit fertigen Skripten in
+R (quanteda) und Python (scikit-learn), die direkt auf den exportierten
+Dateien laufen; Ergebnisse landen in `recipes/results`. Ohne LLMs.
+
+| Skript | Methode |
+|---|---|
+| `01_word_frequencies` | häufigste Wörter, gesamt und je Kanal |
+| `02_keywords` | Keyness (χ², vorzeichenbehaftet) je Kanal gegen alle anderen |
+| `03_topics` | LDA-Themenmodell (K = 10, fester Seed), Themenanteile je Beitrag und Monat |
+| `04_dictionary` | Wörterbuchanalyse mit `dictionary_example.csv` (`*` = beliebige Endung) |
+| `05_term_trends` | Anteil Beiträge pro Woche mit ausgewählten Begriffen |
+
+Die gemeinsame Vorbereitung (`python/frog_corpus.py`, `R/00_prepare.R`) legt
+die Korpusentscheidungen offen fest: nur Beiträge mit Text; Weiterleitungen
+und Kommentare standardmäßig ausgeschlossen (keine Doppelzählung weit
+weitergeleiteter Inhalte); Links und @Erwähnungen entfernt; identische Texte
+nur einmal; sehr kurze Texte (< 20 Zeichen) verworfen; deutsche und englische
+Stoppwörter (`stopwords_de_en.txt`, erweiterbar). Diese Entscheidungen sollten
+im Methodenteil berichtet werden. Themenmodelle und Wörterbücher brauchen
+Validierung: Beiträge hinter Themen und Treffern lesen, mehrere K und Seeds
+vergleichen.
+
+Die Python-Rezepte werden in den Tests auf einem echten Export ausgeführt.
+`frog recipes ZIELORDNER` kopiert die Rezepte unabhängig von einem Export.

@@ -30,6 +30,7 @@ from frog.storage.privacy import (
     explanation_markdown,
     sections_markdown,
 )
+from frog.analysis.text_recipes import copy_recipes
 from frog.storage import parquet_export
 from frog.storage.quality import channel_quality
 from frog.storage.runs import environment_info
@@ -430,7 +431,9 @@ def _readme(manifest: dict[str, Any]) -> str:
             else "Parquet: not included in this export."
         ),
         'Load everything in R with `source("load_frog.R")` or in Python with '
-        "`from load_frog import load_frog`.",
+        "`from load_frog import load_frog`. The folder `recipes` contains "
+        "ready-made text analyses (word frequencies, keywords, topic model, "
+        "dictionary, term trends) in R and Python.",
         "All timestamps are UTC (`YYYY-MM-DDTHH:MM:SS.ffffffZ`). Engagement snapshots "
         "with `timing_quality = legacy_upper_bound` stem from FROG v1.0 and have "
         "approximate observation times.",
@@ -564,4 +567,5 @@ def export_dataset(
     (folder / "README.md").write_text(_readme(manifest), encoding="utf-8")
     (folder / "load_frog.R").write_text(parquet_export.LOADER_R, encoding="utf-8")
     (folder / "load_frog.py").write_text(parquet_export.LOADER_PY, encoding="utf-8")
+    copy_recipes(folder / "recipes")
     return DatasetExportReport(path=folder, row_counts=row_counts, manifest=manifest)

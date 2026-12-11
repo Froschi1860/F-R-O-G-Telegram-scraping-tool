@@ -1,4 +1,4 @@
-"""Analysis pages (Baustein 3): channel networks."""
+"""Analysis pages (Baustein 3): networks, snowball, diffusion, exploration."""
 
 import datetime
 
@@ -28,6 +28,13 @@ from frog.analysis.diffusion import (
     cascade_detail,
     chat_titles,
     export_diffusion,
+)
+from frog.analysis.explore import (
+    ExploreError,
+    ExploreOptions,
+    chat_list,
+    export_overview,
+    overview,
 )
 from frog.background import BackgroundJob, load_job, save_job
 from frog.backend.core.db import sqlite_db
@@ -280,3 +287,56 @@ def analysis_cascades_export():
     except FileNotFoundError:
         return make_response({"message": "Output directory does not exist."}, 409)
     return make_response({"path": str(folder), "summary": diffusion.summary()}, 201)
+
+
+# Exploration -------------------------------------------------------------------
+
+
+def _explore_options() -> ExploreOptions:
+    def day(name: str):
+        value = request.values.get(name)
+        return datetime.date.fromisoformat(value) if value else None
+
+    chats = [int(v) for v in request.values.getlist("chat") if v.strip()]
+    return ExploreOptions(
+        channel_ids=tuple(chats),
+        date_from=day("from"),
+        date_to=day("to"),
+        bucket=request.values.get("bucket", "day"),
+        top=int(request.values.get("top", 20)),
+        include_comments=_flag("include_comments", False),
+    )
+
+
+@analysis_route.route("/explore")
+def analysis_explore_page():
+    return render_template(
+        "explore.html", active_scrapers=scrape_handler.any_active_scraper()
+    )
+
+
+@analysis_route.route("/explore/chats")
+def analysis_explore_chats():
+    return jsonify({"chats": chat_list(sqlite_db)})
+
+
+@analysis_route.route("/explore/overview")
+def analysis_explore_overview():
+    try:
+        options = _explore_options()
+    except (ExploreError, ValueError) as e:
+        return make_response({"message": f"Invalid options: {e}"}, 400)
+    return jsonify(overview(sqlite_db, options))
+
+
+@analysis_route.route("/explore/export", methods=["POST"])
+def analysis_explore_export():
+    try:
+        options = _explore_options()
+    except (ExploreError, ValueError) as e:
+        return make_response({"message": f"Invalid options: {e}"}, 400)
+    try:
+        folder = export_overview(sqlite_db, options, output_dir)
+    except FileNotFoundError:
+        return make_response({"message": "Output directory does not exist."}, 409)
+    return make_response({"path": str(folder)}, 201)

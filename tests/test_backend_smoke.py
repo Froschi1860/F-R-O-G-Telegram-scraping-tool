@@ -351,6 +351,12 @@ GUI_1B_SCRIPT = textwrap.dedent("""
     result["df_bad"] = client.get("/analysis/cascades?min_size=0").status_code
     result["df_missing"] = client.get("/analysis/cascade?key=1:1").status_code
     result["df_export"] = client.post("/analysis/cascades/export", json={}).status_code
+    result["ex_page"] = "explore.js" in client.get("/analysis/explore").get_data(as_text=True)
+    result["ex_chats"] = isinstance(client.get("/analysis/explore/chats").get_json()["chats"], list)
+    ex = client.get("/analysis/explore/overview?bucket=week&top=5").get_json()
+    result["ex_overview"] = (ex["bucket"], len(ex["hours_utc"]), len(ex["weekdays"]))
+    result["ex_bad"] = client.get("/analysis/explore/overview?bucket=year").status_code
+    result["ex_export"] = client.post("/analysis/explore/export", json={}).status_code
     dm_page = client.get("/data-management/").get_data(as_text=True)
     result["dm_page"] = "dataManagement.js" in dm_page and "Data management" in dm_page
     result["dm_overview"] = client.get("/data-management/overview").get_json()["facts"]["messages"]
@@ -410,6 +416,9 @@ def test_gui_monitoring_and_measurement_settings(tmp_path: Path) -> None:
         404,
         201,
     )
+    assert result["ex_page"] is True and result["ex_chats"] is True
+    assert result["ex_overview"] == ["week", 24, 7]
+    assert (result["ex_bad"], result["ex_export"]) == (400, 201)
     assert result["dm_page"] is True
     assert result["dm_overview"] >= 1
     assert result["dm_report"] is True

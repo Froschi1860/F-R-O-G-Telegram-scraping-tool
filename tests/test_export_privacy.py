@@ -106,7 +106,9 @@ def _read(folder: Path, table: str) -> list[dict[str, str]]:
 
 
 def _all_text(folder: Path) -> str:
-    return "\n".join(path.read_text(encoding="utf-8") for path in folder.iterdir())
+    return "\n".join(
+        path.read_text(encoding="utf-8") for path in folder.rglob("*") if path.is_file()
+    )
 
 
 def test_options(tmp_path: Path) -> None:
@@ -151,6 +153,7 @@ def test_dataset_export_without_pseudonymisation(
             "README.md",
             "load_frog.R",
             "load_frog.py",
+            "recipes",
         }
     )
     messages = _read(report.path, "messages")

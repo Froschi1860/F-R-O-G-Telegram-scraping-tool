@@ -51,6 +51,7 @@
 19. Channel networks (forwards, links, mentions between channels and groups) with PageRank, betweenness, reciprocity and components; interactive graph in the GUI; export for Gephi (GEXF), igraph/networkx (GraphML) and CSV (see [docs/baustein-3.md](docs/baustein-3.md))
 20. Snowball sampling: candidates from forwards/links/mentions with an explicit, stored rule; waves with all candidates and decisions; one click to scrape or add to background monitoring; generated methods text
 21. Diffusion: forward cascades per original post (size, reach, time to first copy / 50 % / 90 %, duration, first spreader, Telegram's own forward count for comparison), adoption curves and early-spreader ranking; CSV export
+22. Exploration and text recipes: activity over time, posting hours and weekdays (UTC), top link domains, hashtags, forward sources and @mentions with CSV export; every dataset export ships ready-to-run R (quanteda) and Python scripts for word frequencies, keywords, LDA topics, dictionaries and term trends
 
 #### Ideas for future
 1. Add customization options for outputs (placeholders in .csv files, timezones for message timestamps)
