@@ -24,7 +24,12 @@ from frog.backend.core.interface_classes.ClientHandler import (
 from frog.backend.core.interface_classes.ScrapeHandler import ScrapeHandler
 from frog.backend.core.scraper_util.mapper_util import map_ref_to_id
 from frog.backend.core.interface_classes.Credentials import Credentials
+from frog.app_paths import run_lock_path
 from frog.collection.collector import CollectionConfig, collect_channel
+from frog.run_lock import RunLock
+
+# Shared with background runs: only one collection at a time per installation.
+run_lock = RunLock(run_lock_path)
 from frog.storage.runs import finish_run, start_run
 
 
@@ -65,9 +70,15 @@ def start_scrape_job(
     scrape_handler: ScrapeHandler, client_handler: ClientHandler, refs: list, mode: str
 ) -> tuple:
     """Start one scraper job (button or monitoring cycle). Returns (status, body)."""
+    if not run_lock.acquire("FROG window"):
+        return 409, {
+            "message": "A background run started by the Windows Task Scheduler is "
+            "collecting right now. Please try again in a few minutes."
+        }
     try:
         scrape_handler.create_scraper_queue(refs)
     except ValueError:
+        run_lock.release()
         return 409, {"message": "Scraper jobs already scheduled."}
     scrape_handler.reset_errors_on_scrape()
     scrape_handler.reset_job_aborted()
@@ -91,6 +102,7 @@ def start_scrape_job(
         finish_run(sqlite_db, run_id, status="failed")
         scrape_handler.progress.finish("failed")
         scrape_handler.reset_queue()
+        run_lock.release()
         return 404, {"message": "No scrapers available."}
     scrape_handler.set_run_id(run_id)
     threads = [
@@ -105,6 +117,7 @@ def finish_run_if_last_worker(scrape_handler: ScrapeHandler, phone: str) -> None
     scrape_handler.scraper_done(phone)
     if scrape_handler.any_active_scraper():
         return
+    run_lock.release()  # the job is over for this installation
     run_id = scrape_handler.pop_run_id()
     if run_id is None:
         return

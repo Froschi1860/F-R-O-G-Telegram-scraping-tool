@@ -29,14 +29,13 @@ from typing import Any
 from frog.collection.collector import DEFAULT_MEDIA_CATEGORIES, CollectionConfig
 from frog.collection.monitor import MonitorCycleReport, run_monitor
 from frog.collection.pseudonymize import Pseudonymizer
-from frog.collection.timeutil import utc_now
-from frog.storage import channels as channel_store
 from frog.storage.database import Database
 from frog.storage.dataset_export import ExportOptionsError, export_dataset
 from frog.storage.legacy_tinydb import import_legacy_tinydb
 from frog.storage.messages import DEFAULT_RECHECK_HOURS
 from frog.storage.privacy import KEY_MODES, ExportPrivacy, ExportPrivacyError
 from frog.storage.dmp import StoragePaths, data_management_report, write_report
+from frog.collection.resolve import resolve_refs
 from frog.storage.quality import channel_quality
 from frog.storage.retention import (
     ACTIONS,
@@ -77,26 +76,13 @@ def _read_refs(values: Sequence[str]) -> list[str]:
 
 
 async def _resolve(db: Database, client: Any, refs: Sequence[str]) -> list[int]:
-    channel_ids: list[int] = []
-    for ref in refs:
-        try:
-            entity = await client.get_entity(
-                int(ref) if ref.lstrip("-").isdigit() else ref
-            )
-        except Exception as exc:
-            print(
-                f"warning: cannot resolve {ref!r}: {type(exc).__name__}: {exc}",
-                file=sys.stderr,
-            )
-            continue
-        channel_id = int(entity.id)
-        now = utc_now()
-        channel_store.ensure_channel(db, channel_id, now)
-        channel_store.add_ref(db, channel_id, ref, now)
-        if channel_store.get_mapping(db, ref) is None:
-            channel_store.save_mapping(db, ref, channel_id, now)
-        channel_ids.append(channel_id)
-    return list(dict.fromkeys(channel_ids))
+    def warn(ref: str, exc: BaseException) -> None:
+        print(
+            f"warning: cannot resolve {ref!r}: {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
+
+    return await resolve_refs(db, client, refs, on_error=warn)
 
 
 async def _monitor(args: argparse.Namespace) -> int:
@@ -289,6 +275,12 @@ def _retention(args: argparse.Namespace) -> int:
     return 0
 
 
+def _background_main() -> int:
+    from frog.background import main as background_main
+
+    return background_main()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m frog", description=__doc__.split("\n")[0]
@@ -396,6 +388,12 @@ def build_parser() -> argparse.ArgumentParser:
     retention.add_argument("--apply", action="store_true")
     retention.add_argument("--confirm", help="must be DELETE together with --apply")
     retention.set_defaults(handler=_retention)
+
+    background = sub.add_parser(
+        "background-run",
+        help="one background monitoring cycle (started by the Task Scheduler)",
+    )
+    background.set_defaults(handler=lambda a: _background_main())
 
     legacy = sub.add_parser("import-legacy", help="import FROG v1.0 data")
     legacy.add_argument("source", type=Path)

@@ -105,8 +105,8 @@
           Repeats the job for the channels in the list above every N minutes while
           FROG is open. Messages are captured soon after publication and re-checked
           after the configured hours, so later deletions and edits are detected.
-          For monitoring over days or weeks without the window open, use
-          <code>python -m frog monitor</code> on a server.
+          To keep monitoring for days or weeks after closing FROG, use
+          <em>Background monitoring</em> below.
         </p>
         <div>
           <label for="monitor-interval">Interval (minutes)</label>
@@ -116,6 +116,7 @@
         <button id="btn-stop-monitor">Stop monitoring</button>
         <p id="monitor-status" class="response-field"></p>
       </section>
+      {% include 'background-monitoring.html' %}
     </section>
     <!-- <section class="flex-column content-container">
       <h3>Scrape one channel</h3>

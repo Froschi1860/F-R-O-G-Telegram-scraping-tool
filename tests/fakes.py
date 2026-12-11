@@ -183,9 +183,21 @@ class FakeTelegramClient:
         self.phone = phone
         self.started = False
         self.disconnected = False
+        self.authorized = True
+        self.name_lookups: list[str] = []
 
     async def start(self) -> None:
         self.started = True
+
+    # Used by background runs (connect without interactive login).
+    async def connect(self) -> None:
+        self.started = True
+
+    async def is_user_authorized(self) -> bool:
+        return self.authorized
+
+    def is_connected(self) -> bool:
+        return self.started and not self.disconnected
 
     async def disconnect(self) -> None:
         self.disconnected = True
@@ -195,6 +207,7 @@ class FakeTelegramClient:
 
     def _channel(self, entity: Any) -> FakeChannel:
         if isinstance(entity, str):
+            self.name_lookups.append(entity)
             name = entity.lstrip("@").split("/")[-1].lower()
             matches = [c for c in self.channels.values() if (c.username or "") == name]
             if not matches:

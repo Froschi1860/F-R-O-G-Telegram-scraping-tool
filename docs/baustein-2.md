@@ -298,3 +298,50 @@ nicht in Cloud-Ordner oder geteilte Laufwerke legen).
 
 Neue Abhängigkeit: `keyring` (in `requirements.txt`). Nach dem Einspielen einmal
 `pip install -r requirements.txt` ausführen.
+
+## 10. Monitoring im Hintergrund, auch wenn FROG geschlossen ist (Patch 0014)
+
+Unter *Scraper → Background monitoring (FROG closed)*:
+
+1. Kanäle eintragen (eine Zeile pro Kanal) oder „Use the channels from the list
+   above“ klicken.
+2. Intervall wählen (mindestens 15 Minuten; bei vielen Kanälen sind 60 Minuten
+   oder mehr ein guter Start), optional ein Enddatum und „Wake the computer“.
+3. **Start background monitoring**. FROG kann danach geschlossen werden.
+
+Windows (Aufgabenplanung) startet FROG dann in jedem Intervall ohne Fenster.
+Jeder Start erfasst alle Kanäle einmal (neue Nachrichten, Nachprüfungen,
+Kommentare und Medien wie in den *Measurement settings* eingestellt) in dieselbe
+Datenbank und beendet sich wieder. In der Provenienz steht er als eigener Lauf mit
+`mode = "background"`; die Liste unter dem Formular zeigt die letzten Läufe, den
+Zustand der Windows-Aufgabe (nächster und letzter Start) und ein Protokoll.
+„Run once now (test)“ startet sofort einen Lauf zum Ausprobieren.
+
+**Voraussetzungen und Grenzen**
+
+* Der Computer ist eingeschaltet und Sie sind bei Windows angemeldet (gesperrter
+  Bildschirm genügt). So braucht die Aufgabe kein Windows-Passwort und darf den
+  API-Hash aus der Anmeldeinformationsverwaltung lesen. Verpasste Starts
+  (Computer aus) werden einmal nachgeholt.
+* Energiesparmodus: Mit „Wake the computer“ und erlaubten Zeitgebern zur
+  Aktivierung (Energieoptionen) weckt Windows den Rechner; sonst pausiert die
+  Erhebung im Ruhezustand. Für lückenloses Monitoring einen Rechner nutzen, der
+  nicht schläft (z. B. Institutsrechner).
+* Mindestens ein Konto muss unter *Credentials* angemeldet sein. Verwendet wird das
+  erste angemeldete Konto ohne laufende Telegram-Wartezeit.
+* Sammelt das FROG-Fenster gerade, wird ein Hintergrundstart übersprungen und
+  protokolliert; umgekehrt meldet das Fenster, dass ein Hintergrundlauf läuft.
+  Eine Sperrdatei sorgt dafür, dass nie zwei Erhebungen gleichzeitig auf dieselben
+  Sitzungen und dieselbe Datenbank zugreifen.
+* Kanalnamen werden nur beim ersten Mal aufgelöst; danach nutzt FROG die
+  gespeicherte Zuordnung. So entstehen keine wiederholten Namensabfragen, die
+  Telegram begrenzt.
+* Die Messeinstellungen werden mit dem Zeitplan gespeichert. Nach Änderungen den
+  Zeitplan erneut speichern.
+* Mit Enddatum entfernt sich die Aufgabe danach selbst.
+* Die .exe muss am selben Ort bleiben. Nach einem Verschieben den Zeitplan neu
+  speichern.
+
+Auf macOS und Linux gibt es keine Aufgabenplanung in FROG. Dort den Zeitplan
+speichern und `python -m frog background-run` per cron bzw. launchd starten,
+oder `python -m frog monitor` auf einem Server verwenden.

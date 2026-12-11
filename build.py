@@ -85,6 +85,11 @@ def main():
                 "matplotlib",
                 "--hidden-import",
                 "frog._build_info",
+                # Background runs (Windows Task Scheduler) import these lazily.
+                "--hidden-import",
+                "frog.background",
+                "--hidden-import",
+                "frog.scheduler.windows",
                 os.path.join(os.curdir, "frog", "backend", "start_build.py"),
             ]
         )

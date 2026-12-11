@@ -679,3 +679,103 @@ def test_abort_stops_worker_and_missing_client_does_not_hang(tmp_path: Path) -> 
     assert result["live_counts"][:3] == [100, 200, 250]
     assert result["final"] == ["completed", 1, 250, 1, []]
     assert result["route"] == [False, 250, "completed"]
+
+
+BACKGROUND_SCRIPT = textwrap.dedent("""
+    import json, os, sys, types
+    sys.executable = sys.argv[1]
+    webview = types.ModuleType("webview")
+    webview.token = "test-token"
+    webview.create_window = lambda *args, **kwargs: object()
+    sys.modules["webview"] = webview
+
+    from frog import app_paths
+    from frog.backend.core import app
+    from frog.backend.core.scraper import util, views
+    from frog.backend.core.globals import client_handler, scrape_handler
+    from frog.run_lock import RunLock
+    from frog.scheduler.windows import TaskCommand, WindowsTaskScheduler
+    from tests.test_background import FakeWindows
+
+    windows = FakeWindows()
+    views.scheduler_factory = lambda: WindowsTaskScheduler(
+        runner=windows,
+        command=lambda: TaskCommand("F-R-O-G.exe", "--background-run", "C:/FROG"),
+        user=lambda: "PC/flo",
+    )
+    client = app.test_client()
+    client.get("/")
+    result = {}
+    page = client.get("/scraper/").get_data(as_text=True)
+    result["page"] = "backgroundMonitoring.js" in page and "Background monitoring" in page
+    result["initial"] = client.get("/scraper/background").get_json()["job"]
+    bad = [
+        client.post("/scraper/background", json={"refs": ["@a"], "interval_minutes": 5}).status_code,
+        client.post("/scraper/background", json={"refs": [], "interval_minutes": 60}).status_code,
+        client.post("/scraper/background", json={"refs": ["@a"], "interval_minutes": 60,
+                                                 "until": "2000-01-01"}).status_code,
+    ]
+    result["bad"] = bad
+    scrape_handler.set_cfg("collect_comments", True)
+    made = client.post("/scraper/background", json={"refs": ["@a", "@b", "@a"],
+                                                    "interval_minutes": 90, "wake_to_run": True})
+    body = made.get_json()
+    result["made"] = [made.status_code, body["job"]["refs"], body["task"]["state"]]
+    saved = json.load(open(app_paths.background_job_path, encoding="utf-8"))
+    result["saved_settings"] = saved["settings"]["collect_comments"]
+    result["xml"] = "PT90M" in windows.xml and "<WakeToRun>true" in windows.xml
+    result["run_now"] = client.post("/scraper/background/run-now", json={}).status_code
+
+    # A background run holds the lock: the window does not start a job.
+    other = RunLock(app_paths.run_lock_path)
+    other.acquire("background run")
+    status, message = util.start_scrape_job(scrape_handler, client_handler, ["@a"], "manual")
+    result["blocked"] = [status, "background run" in message["message"]]
+    other.release()
+
+    gone = client.delete("/scraper/background", json={})
+    result["deleted"] = [gone.status_code, gone.get_json()["job"], windows.exists,
+                         os.path.exists(app_paths.background_job_path)]
+    views.scheduler_factory = lambda: None
+    unsupported = client.post("/scraper/background", json={"refs": ["@a"], "interval_minutes": 60})
+    result["unsupported"] = [unsupported.status_code, unsupported.get_json()["supported"]]
+
+    # The program's entry point for the Task Scheduler (no window, no server).
+    os.remove(app_paths.background_job_path)
+    from frog.backend import start_build
+    sys.argv = ["F-R-O-G.exe", "--background-run"]
+    try:
+        start_build.main()
+        code = None
+    except SystemExit as exit:
+        code = exit.code
+    log = open(app_paths.background_log_path, encoding="utf-8").read()
+    result["entry"] = [code, "[stopped] no background job saved" in log]
+    print(json.dumps(result))
+    sys.stdout.flush()
+    os._exit(0)
+    """)
+
+
+def test_background_monitoring_routes_and_entry_point(tmp_path: Path) -> None:
+    completed = subprocess.run(
+        [sys.executable, "-c", BACKGROUND_SCRIPT, str(tmp_path / "python")],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    result = json.loads(completed.stdout.strip().splitlines()[-1])
+    assert result["page"] is True
+    assert result["initial"] is None
+    assert result["bad"] == [400, 400, 400]
+    assert result["made"] == [201, ["@a", "@b"], "Ready"]
+    assert result["saved_settings"] is True
+    assert result["xml"] is True
+    assert result["run_now"] == 200
+    assert result["blocked"] == [409, True]
+    assert result["deleted"] == [200, None, False, False]
+    assert result["unsupported"] == [201, False]
+    assert result["entry"] == [0, True]

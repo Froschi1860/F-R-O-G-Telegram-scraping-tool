@@ -47,6 +47,7 @@
 15. Parquet export with typed columns and ready-made loaders for R (`load_frog.R`) and Python (`load_frog.py`) in every export
 16. Data management page: report for data management plans and GDPR documentation generated from the database, previewable and logged retention/erasure actions (erase content of deleted messages after N days, remove raw JSON, minimise user profiles, delete media files, erase one user for data subject requests), secure rewrite of the database file
 17. Login step by step with clear messages, support for two-step verification (cloud password) and code resend; API hashes kept in the system credential store (Windows Credential Manager, macOS Keychain); deleting credentials also ends the Telegram session
+18. Background monitoring while FROG is closed: Windows Task Scheduler starts a windowless collection cycle every N minutes (end date, wake from sleep, run-now test, run history and log in the GUI)
 
 #### Ideas for future
 1. Add customization options for outputs (placeholders in .csv files, timezones for message timestamps)
