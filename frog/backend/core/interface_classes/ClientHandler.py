@@ -66,12 +66,18 @@ def create_client(credentials: dict):
     api_id = credentials["api_id"]
     api_hash = credentials["api_hash"]
     session = os.path.join(auth_dir, phone + ".session")
+    # Reconnect after short network interruptions. v1.0 used
+    # auto_reconnect=False and a single attempt: one dropped connection during
+    # a long collection (e.g. media downloads) failed the whole channel with
+    # "Cannot send requests while disconnected".
     return telethon.TelegramClient(
         session,
         api_id,
         api_hash,
-        connection_retries=1,
-        auto_reconnect=False,
+        connection_retries=5,
+        retry_delay=2,
+        auto_reconnect=True,
+        request_retries=5,
     )
 
 

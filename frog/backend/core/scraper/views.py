@@ -13,6 +13,8 @@ from frog.background import (
     read_log,
     save_job,
 )
+from frog.app_paths import measurement_settings_path
+from frog.backend.core.interface_classes.ScrapeHandler import MEASUREMENT_KEYS
 from frog.scheduler import default_scheduler
 from frog.scheduler.windows import SchedulerError
 from flask import make_response, render_template, request, jsonify
@@ -51,23 +53,12 @@ def start_scraper(scrape_handler=scrape_handler):
     )
 
 
-MEASUREMENT_KEYS = (
-    "recheck_hours",
-    "full_recheck",
-    "collect_profiles",
-    "media_download",
-    "media_categories",
-    "media_max_mb",
-    "collect_channel_stats",
-    "collect_comments",
-    "comments_max_posts",
-    "comments_max_per_thread",
-    "recheck_comments",
-)
-
-
 def measurement_settings(cfg: dict) -> dict:
     return {key: cfg[key] for key in MEASUREMENT_KEYS}
+
+
+def _settings_path() -> str:
+    return measurement_settings_path
 
 
 @scraper_route.route("/measurement-config", methods=["GET", "PUT"])
@@ -111,6 +102,7 @@ def scraper_route_measurement_config():
         return make_response({"message": f"Invalid settings: {e}"}, 400)
     for key, value in updated.items():
         scrape_handler.set_cfg(key, value)
+    scrape_handler.save_measurement_settings(_settings_path())
     return jsonify(measurement_settings(scrape_handler.cfg()))
 
 

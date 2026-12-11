@@ -1,9 +1,27 @@
 import threading
+import json
+import os
 from queue import Queue
 
 from frog.backend.core.interface_classes.JobProgress import JobProgress
 
 DEFAULT_RECHECK_HOURS = [1, 6, 24, 168, 720]
+
+# Settings of the "Measurement settings" form; saved in AppData so they
+# survive a restart (the other scraper options stay per session, as in v1.0).
+MEASUREMENT_KEYS = (
+    "recheck_hours",
+    "full_recheck",
+    "collect_profiles",
+    "media_download",
+    "media_categories",
+    "media_max_mb",
+    "collect_channel_stats",
+    "collect_comments",
+    "comments_max_posts",
+    "comments_max_per_thread",
+    "recheck_comments",
+)
 
 
 class ScrapeHandler:
@@ -172,6 +190,12 @@ class ScrapeHandler:
         self._cfg = new_cfg.copy()
 
     def reset_cfg(self) -> None:
+        """Reset the scraper options; the measurement settings are kept."""
+        kept = self.measurement_settings()
+        self._reset_all_cfg()
+        self._cfg.update(kept)
+
+    def _reset_all_cfg(self) -> None:
         self._cfg = {
             "offset_id": 0,
             "offset_date": None,  # Excluding specified date
@@ -208,6 +232,30 @@ class ScrapeHandler:
             "comments_max_per_thread": 0,
             "recheck_comments": True,
         }
+
+    def measurement_settings(self) -> dict:
+        return {key: self._cfg[key] for key in MEASUREMENT_KEYS}
+
+    def save_measurement_settings(self, path: str) -> None:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        temporary = path + ".part"
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump(self.measurement_settings(), handle, indent=2, sort_keys=True)
+        os.replace(temporary, path)
+
+    def load_measurement_settings(self, path: str) -> bool:
+        """Apply saved settings; unknown keys are ignored. False if none saved."""
+        if not os.path.exists(path):
+            return False
+        try:
+            with open(path, encoding="utf-8") as handle:
+                saved = json.load(handle)
+        except (OSError, ValueError):
+            return False
+        for key in MEASUREMENT_KEYS:
+            if key in saved:
+                self.set_cfg(key, saved[key])
+        return True
 
     def scraper_done(self, phone: str) -> None:
         if self.active_scraper(phone):

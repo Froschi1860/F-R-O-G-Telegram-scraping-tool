@@ -689,6 +689,39 @@ CREATE TABLE data_management_log (
 );
 """
 
+# Reconstruction: a never-observed original is only a deletion candidate if
+# its ID lies inside the range of IDs collected from that channel. Originals
+# older (or newer) than the collected range were simply not collected.
+_RECONSTRUCTION_RANGE = """
+DROP VIEW v_reconstructable_messages;
+CREATE VIEW v_reconstructable_messages AS
+SELECT f.from_peer_id         AS channel_id,
+       f.orig_post_id         AS message_id,
+       f.orig_date_utc        AS date_utc,
+       CASE WHEN o.message_id IS NOT NULL AND o.disappearance_cause = 'ttl_expired'
+                THEN 'expired'
+            WHEN o.message_id IS NOT NULL THEN 'deleted'
+            WHEN f.orig_post_id BETWEEN r.min_id AND r.max_id THEN 'missing_in_range'
+            ELSE 'outside_collected_range' END AS original_status,
+       f.channel_id           AS copy_channel_id,
+       f.message_id           AS copy_message_id,
+       c.first_seen_at        AS copy_first_seen_at,
+       c.deleted_detected_at  AS copy_deleted_detected_at,
+       c.text                 AS text,
+       c.media_type           AS media_type
+FROM message_forwards AS f
+JOIN messages AS c ON c.channel_id = f.channel_id AND c.message_id = f.message_id
+JOIN channels AS ch ON ch.channel_id = f.from_peer_id
+LEFT JOIN (
+    SELECT channel_id, MIN(message_id) AS min_id, MAX(message_id) AS max_id
+    FROM messages GROUP BY channel_id
+) AS r ON r.channel_id = f.from_peer_id
+LEFT JOIN messages AS o ON o.channel_id = f.from_peer_id AND o.message_id = f.orig_post_id
+WHERE f.from_peer_type = 'channel'
+  AND f.orig_post_id IS NOT NULL
+  AND (o.message_id IS NULL OR o.deleted_detected_at IS NOT NULL);
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline", _BASELINE),
     Migration(2, "fulltext_fts5", _FULLTEXT),
@@ -696,4 +729,5 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(4, "ephemerality", _EPHEMERALITY),
     Migration(5, "comments_channel_snapshots", _COMMENTS),
     Migration(6, "data_management", _DATA_MANAGEMENT),
+    Migration(7, "reconstruction_range", _RECONSTRUCTION_RANGE),
 )

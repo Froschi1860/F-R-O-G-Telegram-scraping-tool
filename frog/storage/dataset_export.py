@@ -256,8 +256,12 @@ TABLES: tuple[TableSpec, ...] = (
         "reconstructed_messages",
         "SELECT * FROM v_reconstructable_messages "
         "ORDER BY channel_id, message_id, copy_channel_id, copy_message_id",
-        "Missing messages reconstructed from forwarded copies in other collected "
-        "channels (one row per copy). Exported only on request.",
+        "Forwarded copies of messages FROG did not observe (or that disappeared): "
+        "original_status = deleted / expired (observed, later gone), "
+        "missing_in_range (ID gap inside the collected range: probably deleted "
+        "before collection), outside_collected_range (older or newer than the "
+        "collected range: not collected, not evidence of deletion). One row per "
+        "copy. Exported only on request.",
         only_with_reconstructions=True,
     ),
     TableSpec(
