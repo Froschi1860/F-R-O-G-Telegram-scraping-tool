@@ -70,6 +70,7 @@ def start_scrape_job(
     except ValueError:
         return 409, {"message": "Scraper jobs already scheduled."}
     scrape_handler.reset_errors_on_scrape()
+    scrape_handler.reset_job_aborted()
     ready_credentials = [
         cred
         for cred in query_all_credentials()
@@ -105,16 +106,27 @@ def finish_run_if_last_worker(scrape_handler: ScrapeHandler, phone: str) -> None
     run_id = scrape_handler.pop_run_id()
     if run_id is None:
         return
-    status = (
-        "completed"
-        if scrape_handler.errors_on_scrape() == 0
-        else "completed_with_errors"
-    )
+    if scrape_handler.job_aborted():
+        status = "aborted"
+    elif scrape_handler.errors_on_scrape() == 0:
+        status = "completed"
+    else:
+        status = "completed_with_errors"
     finish_run(sqlite_db, run_id, status=status)
-    scrape_handler.notify_job_finished()
+    scrape_handler.notify_job_finished(aborted=status == "aborted")
 
 
 ## Create an intermediary function that maps ref to id and consumes queue to call scrape_single_channel
+def _stop_worker(scrape_handler: ScrapeHandler, phone: str, aborted: bool) -> None:
+    """End this account's worker. "Abort scraper" stops it completely; if no
+    other account is still working, the remaining jobs are dropped as well."""
+    if aborted:
+        scrape_handler.set_job_aborted()
+    finish_run_if_last_worker(scrape_handler, phone)
+    if not scrape_handler.any_active_scraper():
+        scrape_handler.reset_queue()
+
+
 async def scrape_multiple_channels(
     scrape_handler: ScrapeHandler,
     client_handler: ClientHandler,
@@ -123,6 +135,11 @@ async def scrape_multiple_channels(
     phone = credentials.as_dict()["phone"]
     scrape_handler.set_active_scraper(phone)
     while True:
+        if scrape_handler.abort_scraper(phone):
+            # Abort pressed between channels (e.g. while names were resolved).
+            scrape_handler.reset_abort_scraper(phone)
+            _stop_worker(scrape_handler, phone, aborted=True)
+            return
         if client_handler.all_numbers_unable_to_scrape(query_all_credentials()):
             finish_run_if_last_worker(scrape_handler, phone)
             scrape_handler.reset_queue()
@@ -131,8 +148,16 @@ async def scrape_multiple_channels(
         try:
             client = await start_client(credentials.as_dict(), client_handler)
             if client == None:
-                scrape_handler.scraper_queue().join()
-                finish_run_if_last_worker(scrape_handler, phone)
+                # v1.0 waited here with queue.join(); with no other worker the
+                # queue is never emptied and the scraper hung forever ("running",
+                # abort ignored). The reason is in the error log.
+                write_error_log(
+                    "ClientUnavailable",
+                    f"Could not start the Telegram client for {phone} "
+                    "(flood wait or session problem). Scraper stopped for this account.",
+                )
+                scrape_handler.set_error_on_scrape()
+                _stop_worker(scrape_handler, phone, aborted=False)
                 return
             ref = scrape_handler.scraper_queue().get(False)
 
@@ -147,10 +172,15 @@ async def scrape_multiple_channels(
                 scrape_handler.scraper_queue().task_done()
             continue
         scrape_handler.set_cur_id(channel_id, phone)
-        await scrape_single_channel(scrape_handler, client_handler, credentials)
+        aborted = await scrape_single_channel(
+            scrape_handler, client_handler, credentials
+        )
         scrape_handler.set_last_scraped(channel_id, phone)
         if not scrape_handler.user_queue_reset():
             scrape_handler.scraper_queue().task_done()
+        if aborted:
+            _stop_worker(scrape_handler, phone, aborted=True)
+            return
 
     finish_run_if_last_worker(scrape_handler, phone)
     scrape_handler.scraper_queue().join()
@@ -161,7 +191,8 @@ async def scrape_single_channel(
     scrape_handler: ScrapeHandler,
     client_handler: ClientHandler,
     credentials: Credentials,
-) -> None:
+) -> bool:
+    """Collect one channel. Returns True if the user aborted the scraper."""
     phone = credentials.as_dict()["phone"]
     channel_id = scrape_handler.cur_id(phone)
     config = collection_config(scrape_handler)
@@ -180,8 +211,9 @@ async def scrape_single_channel(
     if client == None:
         if own_run:
             finish_run(sqlite_db, run_id, status="failed")
-        return
+        return False
     failed = False
+    aborted = False
     try:
         result = await collect_channel(
             db=sqlite_db,
@@ -192,8 +224,7 @@ async def scrape_single_channel(
             config=config,
             should_abort=lambda: scrape_handler.abort_scraper(phone),
         )
-        if result.status == "aborted":
-            scrape_handler.reset_abort_scraper(phone)
+        aborted = result.aborted
         if result.skipped:
             write_error_log(
                 "MessageSkipped",
@@ -228,10 +259,11 @@ async def scrape_single_channel(
         write_error_log("Unknown", traceback.format_exc())
         scrape_handler.set_error_on_scrape()
     finally:
+        # Abort requests are consumed here, whatever stage they hit.
+        aborted = aborted or scrape_handler.abort_scraper(phone)
+        scrape_handler.reset_abort_scraper(phone)
         if own_run:
-            finish_run(
-                sqlite_db,
-                run_id,
-                status="completed_with_errors" if failed else "completed",
-            )
+            status = "completed_with_errors" if failed else "completed"
+            finish_run(sqlite_db, run_id, status="aborted" if aborted else status)
     await disconnect_client(credentials.as_dict(), client, client_handler)
+    return aborted

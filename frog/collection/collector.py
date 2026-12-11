@@ -169,6 +169,8 @@ class ChannelCollectionResult:
     watermark_after: int
     stats: IngestStats = field(default_factory=IngestStats)
     skipped: int = 0
+    # Set when the user aborted at any stage (fetch, re-checks, media downloads).
+    aborted: bool = False
 
 
 def _normalize_batch(
@@ -248,7 +250,7 @@ async def collect_channel(
             clock,
             result,
         )
-        if result.stop_reason != "aborted":
+        if not result.aborted:
             await _recheck(
                 db,
                 client,
@@ -259,6 +261,7 @@ async def collect_channel(
                 observed_ids,
                 clock,
                 result,
+                should_abort,
             )
     except ChannelPrivateError as exc:
         channel_store.set_accessible(
@@ -291,6 +294,7 @@ async def collect_channel(
         raise
     except asyncio.CancelledError:
         result.stop_reason = "aborted"
+        result.aborted = True
         _finish(db, run_row, result, "aborted", clock(), "CancelledError", None)
         raise
     except Exception as exc:
@@ -299,8 +303,10 @@ async def collect_channel(
 
     finished = clock()
     channel_store.mark_scraped(db, channel_id, finished, run_id=run_id)
-    status = "aborted" if result.stop_reason == "aborted" else "completed"
-    if status == "completed":
+    status = "aborted" if result.aborted else "completed"
+    # The watermark depends only on the fetch of new messages: an abort during
+    # re-checks or media downloads leaves no gap in the message history.
+    if result.stop_reason != "aborted":
         result.watermark_after = max(watermark_before, result.watermark_after)
         channel_store.set_watermark(db, channel_id, result.watermark_after)
     else:
@@ -326,7 +332,9 @@ def _finish(
         finished_at=finished,
         stats=result.stats,
         watermark_after=(
-            result.watermark_after if status == "completed" else result.watermark_before
+            result.watermark_after
+            if status in ("completed", "aborted") and result.stop_reason != "aborted"
+            else result.watermark_before
         ),
         stop_reason=result.stop_reason,
         error_type=error_type,
@@ -361,6 +369,7 @@ async def _fetch_new(
     while True:
         if should_abort():
             result.stop_reason = "aborted"
+            result.aborted = True
             break
         batch = await client.get_messages(
             entity,
@@ -396,7 +405,17 @@ async def _fetch_new(
             _store_profiles(
                 db, profiles_from_messages(messages), run_id, scraped_at, result
             )
-        await _download_media(db, client, channel_id, messages, config, clock, result)
+        await _download_media(
+            db, client, channel_id, messages, config, clock, result, should_abort
+        )
+        if result.aborted:
+            for message in messages:
+                observed.add(int(message.id))
+                max_seen = max(max_seen, int(message.id))
+            fetched += len(messages)
+            # Older batches were not fetched yet: treat as aborted fetch (no gap).
+            result.stop_reason = "aborted"
+            break
         for message in messages:
             observed.add(int(message.id))
             max_seen = max(max_seen, int(message.id))
@@ -421,6 +440,7 @@ async def _recheck(
     already_observed: set[int],
     clock: Callable[[], datetime],
     result: ChannelCollectionResult,
+    should_abort: Callable[[], bool] = lambda: False,
 ) -> None:
     """Re-request stored messages by ID: engagement snapshots, edits, deletions."""
     if config.full_recheck:
@@ -439,6 +459,9 @@ async def _recheck(
     if config.max_rechecks_per_channel:
         ids = ids[: config.max_rechecks_per_channel]
     for start in range(0, len(ids), TELEGRAM_IDS_PER_REQUEST):
+        if should_abort():
+            result.aborted = True
+            return
         chunk = ids[start : start + TELEGRAM_IDS_PER_REQUEST]
         response = await client.get_messages(entity, ids=chunk)
         observed_at = clock()
@@ -469,7 +492,9 @@ async def _recheck(
             _store_profiles(
                 db, profiles_from_messages(found), run_id, observed_at, result
             )
-        await _download_media(db, client, channel_id, found, config, clock, result)
+        await _download_media(
+            db, client, channel_id, found, config, clock, result, should_abort
+        )
         if missing:
             result.stats.merge(
                 record_missing(
@@ -486,6 +511,7 @@ async def _download_media(
     config: CollectionConfig,
     clock: Callable[[], datetime],
     result: ChannelCollectionResult,
+    should_abort: Callable[[], bool] = lambda: False,
 ) -> None:
     """Optional local copies of media files (opt-in, filtered by type and size).
 
@@ -497,6 +523,9 @@ async def _download_media(
     root = Path(config.media_dir)
     limit = int(config.media_max_mb * 1024 * 1024)
     for message in messages:
+        if should_abort():
+            result.aborted = True
+            return
         if message is None:
             continue
         message_id = int(message.id)

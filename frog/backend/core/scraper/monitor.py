@@ -73,8 +73,18 @@ class MonitorScheduler:
             self._schedule(self._interval_minutes * 60)
         return status, body
 
-    def job_finished(self) -> None:
-        """Called when a scraper job ends; plans the next cycle."""
+    def job_finished(self, aborted: bool = False) -> None:
+        """Called when a scraper job ends; plans the next cycle.
+
+        If the user aborted the scraper, monitoring stops as well.
+        """
+        if aborted:
+            self.stop()
+            with self._lock:
+                self._last_message = (
+                    "Monitoring stopped because the scraper was aborted."
+                )
+            return
         with self._lock:
             if not self._active or self._last_start is None:
                 return

@@ -512,3 +512,46 @@ def test_upgrade_from_schema_3_keeps_events(
         _collect(upgraded, client, ORIGIN, clock)
     finally:
         upgraded.close()
+
+
+def test_abort_during_media_downloads_keeps_the_gap_open(
+    db: Database, tmp_path: Path
+) -> None:
+    channel = FakeChannel(ORIGIN)
+    for message_id in range(1, 6):
+        channel.add(make_message(message_id, media=photo_media(message_id * 100)))
+    channel.files = {i: f"file-{i}".encode() for i in range(1, 6)}
+    client = FakeTelegramClient(channel)
+    config = CollectionConfig(
+        batch_size=10, media_download=True, media_dir=str(tmp_path / "media")
+    )
+    result = asyncio.run(
+        collect_channel(
+            db=db,
+            client=client,
+            channel_id=ORIGIN,
+            run_id=_run(db),
+            account_key=None,
+            config=config,
+            should_abort=lambda: len(client.downloads) >= 2,
+            clock=Clock(T0 + timedelta(hours=1)),
+        )
+    )
+    assert result.status == "aborted"
+    assert len(client.downloads) == 2, "no downloads after the abort"
+    assert _scalar(db, "SELECT COUNT(*) FROM messages") == 5, "metadata is kept"
+    assert _scalar(
+        db, "SELECT last_msg_id FROM channels WHERE channel_id = ?", ORIGIN
+    ) in (0, None)
+    pending = _scalar(
+        db, "SELECT COUNT(*) FROM message_media WHERE download_status = 'not_requested'"
+    )
+    assert pending == 3, "remaining files are downloaded in the next run"
+    _collect(db, client, ORIGIN, Clock(T0 + timedelta(hours=2)), config)
+    assert (
+        _scalar(
+            db,
+            "SELECT COUNT(*) FROM message_media WHERE download_status = 'downloaded'",
+        )
+        == 5
+    )

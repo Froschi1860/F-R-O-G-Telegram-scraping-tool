@@ -266,3 +266,55 @@ def test_config_validation_and_legacy_mapping() -> None:
         True,
     )
     assert config.to_json_dict()["start_date"] == "2026-01-01"
+
+
+def test_abort_during_rechecks_stops_without_false_deletions(
+    db: Database, run_id: str
+) -> None:
+    channel = _channel(250)
+    client = FakeTelegramClient(channel)
+    clock = Clock(T0 + timedelta(hours=1))
+    _collect(db, client, run_id, clock, CollectionConfig(batch_size=100))
+    for message_id in (10, 200):
+        del channel.messages[message_id]
+    clock.advance(days=2)
+    client.calls.clear()
+
+    def abort_once_rechecks_started() -> bool:
+        # The user presses "Abort" while the first ID re-request is running.
+        return any(call["ids"] is not None for call in client.calls)
+
+    result = _collect(
+        db,
+        client,
+        _new_run(db),
+        clock,
+        CollectionConfig(batch_size=100),
+        should_abort=abort_once_rechecks_started,
+    )
+    assert result.status == "aborted"
+    id_requests = [call for call in client.calls if call["ids"] is not None]
+    assert len(id_requests) == 1, "no further re-check chunks after the abort"
+    assert result.stats.rechecked == 99
+    # Only the chunk that was actually re-requested can produce a deletion.
+    assert result.stats.deleted == 1
+    assert (
+        _count(db, "SELECT COUNT(*) FROM message_events WHERE event_type = 'deleted'")
+        == 1
+    )
+    assert channels.get_watermark(db, CHANNEL) == 250, "fetch itself was complete"
+    assert (
+        _count(
+            db,
+            "SELECT COUNT(*) FROM scrape_run_channels "
+            "WHERE channel_id = ? AND status = 'aborted'",
+            CHANNEL,
+        )
+        == 1
+    )
+    # The rest of the due re-checks simply happen in the next run.
+    follow_up = _collect(
+        db, client, _new_run(db), clock, CollectionConfig(batch_size=100)
+    )
+    assert follow_up.status == "completed"
+    assert follow_up.stats.deleted == 1

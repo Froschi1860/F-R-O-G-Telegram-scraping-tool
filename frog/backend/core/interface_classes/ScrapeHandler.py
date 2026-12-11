@@ -18,6 +18,7 @@ class ScrapeHandler:
         self._run_id = None  # provenance: ID of the running scrape run
         self._run_lock = threading.Lock()
         self._job_finished_listeners = []  # e.g. the monitoring scheduler
+        self._job_aborted = False
         for phone in phone_numbers:
             self._active_scraper[phone] = False
             self._cur_id[phone] = 0
@@ -210,9 +211,21 @@ class ScrapeHandler:
     def add_job_finished_listener(self, callback) -> None:
         self._job_finished_listeners.append(callback)
 
-    def notify_job_finished(self) -> None:
+    def notify_job_finished(self, aborted: bool = False) -> None:
         for callback in list(self._job_finished_listeners):
-            callback()
+            callback(aborted)
+
+    def set_job_aborted(self) -> None:
+        with self._run_lock:
+            self._job_aborted = True
+
+    def reset_job_aborted(self) -> None:
+        with self._run_lock:
+            self._job_aborted = False
+
+    def job_aborted(self) -> bool:
+        with self._run_lock:
+            return self._job_aborted
 
     def pop_run_id(self):
         """Return and clear the run ID atomically (only one worker closes a run)."""

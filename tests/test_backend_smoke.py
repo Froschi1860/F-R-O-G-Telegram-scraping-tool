@@ -381,3 +381,120 @@ def test_login_code_keeps_leading_zero(tmp_path: Path) -> None:
     result = json.loads(completed.stdout.strip().splitlines()[-1])
     assert result["stored"] == "04712", "leading zero of the Telegram code must survive"
     assert result["bad"] == 400
+
+
+ABORT_SCRIPT = textwrap.dedent("""
+    import asyncio, json, sys, threading, time, types
+    sys.executable = sys.argv[1]
+    webview = types.ModuleType("webview")
+    webview.token = "test-token"
+    webview.create_window = lambda *args, **kwargs: object()
+    sys.modules["webview"] = webview
+
+    from frog.backend.core import app  # noqa: F401
+    from frog.backend.core.db import sqlite_db
+    from frog.backend.core.interface_classes.ScrapeHandler import ScrapeHandler
+    from frog.backend.core.interface_classes.ErrorLog import query_error_log
+    from frog.backend.core.scraper import util
+    from frog.storage.runs import start_run
+    from tests.fakes import FakeChannel, FakeTelegramClient
+
+    PHONE = "+49 151 0000"
+    resolved = []
+    fake_client = FakeTelegramClient(FakeChannel(1001))
+
+    async def start_client(credentials, handler):
+        return fake_client
+
+    async def disconnect_client(credentials, client, handler):
+        return None
+
+    async def map_ref_to_id(client, ref):
+        # Slow name resolution that never finds a channel (as with flood waits).
+        resolved.append(ref)
+        await asyncio.sleep(0.02)
+        return -1
+
+    util.start_client = start_client
+    util.disconnect_client = disconnect_client
+    util.map_ref_to_id = map_ref_to_id
+    util.query_all_credentials = lambda: []
+
+    class ClientHandlerStub:
+        def all_numbers_unable_to_scrape(self, credentials):
+            return False
+
+    class CredentialStub:
+        def as_dict(self):
+            return {"phone": PHONE}
+
+    def new_job(refs):
+        handler = ScrapeHandler([PHONE])
+        handler.create_scraper_queue(refs)
+        handler.set_run_id(start_run(sqlite_db, run_type="scrape", config={}, seeds=refs))
+        return handler
+
+    def run_status(run_id):
+        return sqlite_db.connection().execute(
+            "SELECT status FROM scrape_runs WHERE run_id = ?", (run_id,)).fetchone()[0]
+
+    result = {}
+    # 1) Abort while channel names are being resolved.
+    refs = [f"@c{i}" for i in range(500)]
+    handler = new_job(refs)
+    run_id = handler.run_id()
+    def press_abort():
+        time.sleep(0.3)
+        handler.set_abort_scraper(PHONE)
+    threading.Thread(target=press_abort).start()
+    started = time.time()
+    asyncio.run(util.scrape_multiple_channels(handler, ClientHandlerStub(), CredentialStub()))
+    result["abort_seconds"] = time.time() - started
+    result["resolved"] = len(resolved)
+    result["active_after_abort"] = handler.any_active_scraper()
+    result["queue_empty"] = handler.scraper_queue().empty()
+    result["abort_flag_reset"] = handler.abort_scraper(PHONE)
+    result["run_status"] = run_status(run_id)
+
+    # 2) Telegram client cannot start: v1.0 hung forever on queue.join().
+    async def no_client(credentials, handler):
+        return None
+    util.start_client = no_client
+    handler = new_job(["@a", "@b"])
+    run_id = handler.run_id()
+    worker = threading.Thread(target=lambda: asyncio.run(
+        util.scrape_multiple_channels(handler, ClientHandlerStub(), CredentialStub())))
+    worker.start()
+    worker.join(timeout=10)
+    result["no_client_finished"] = not worker.is_alive()
+    result["no_client_active"] = handler.any_active_scraper()
+    result["no_client_run"] = run_status(run_id)
+    result["logged"] = any(e.get("error_type") == "ClientUnavailable"
+                           or "ClientUnavailable" in json.dumps(e) for e in query_error_log())
+    print(json.dumps(result))
+    sys.stdout.flush()
+    import os; os._exit(0)
+    """)
+
+
+def test_abort_stops_worker_and_missing_client_does_not_hang(tmp_path: Path) -> None:
+    completed = subprocess.run(
+        [sys.executable, "-c", ABORT_SCRIPT, str(tmp_path / "python")],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    result = json.loads(completed.stdout.strip().splitlines()[-1])
+    assert result["abort_seconds"] < 5
+    assert 0 < result["resolved"] < 100, "abort is honoured between channels"
+    assert result["active_after_abort"] is False
+    assert result["queue_empty"] is True
+    assert result["abort_flag_reset"] is False
+    assert result["run_status"] == "aborted"
+    assert result["no_client_finished"] is True
+    assert result["no_client_active"] is False
+    assert result["no_client_run"] == "completed_with_errors"
+    assert result["logged"] is True
