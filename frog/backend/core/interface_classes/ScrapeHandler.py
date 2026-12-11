@@ -1,7 +1,7 @@
 import threading
 from queue import Queue
 
-DEFAULT_RECHECK_DAYS = [1, 7, 30]
+DEFAULT_RECHECK_HOURS = [1, 6, 24, 168, 720]
 
 
 class ScrapeHandler:
@@ -17,6 +17,7 @@ class ScrapeHandler:
         self._errors_on_scrape = 0
         self._run_id = None  # provenance: ID of the running scrape run
         self._run_lock = threading.Lock()
+        self._job_finished_listeners = []  # e.g. the monitoring scheduler
         for phone in phone_numbers:
             self._active_scraper[phone] = False
             self._cur_id[phone] = 0
@@ -33,12 +34,23 @@ class ScrapeHandler:
             "min_id": 0,  # Up to id x are skipped
             "hash": 0,
             "force_full": False,
-            # Baustein 1: engagement re-checks (days after publication)
-            "recheck_days": list(DEFAULT_RECHECK_DAYS),
+            # Re-checks (hours after publication): engagement, edits, deletions
+            "recheck_hours": list(DEFAULT_RECHECK_HOURS),
             "full_recheck": False,  # re-request every stored message (deletion audit)
             "max_rechecks_per_channel": 5000,
             "date_bounds_timezone": "UTC",  # timezone of start/end date in the config
             "collect_profiles": True,  # store user/group/channel profiles sent with messages
+            # Media: metadata is always stored; local copies only if switched on
+            "media_download": False,
+            "media_categories": [
+                "photo",
+                "video",
+                "video_note",
+                "gif",
+                "voice",
+                "audio",
+            ],
+            "media_max_mb": 20,
         }
 
     def scraper_queue(self) -> Queue:
@@ -160,12 +172,23 @@ class ScrapeHandler:
             "min_id": 0,  # Up to id x are skipped
             "hash": 0,
             "force_full": False,
-            # Baustein 1: engagement re-checks (days after publication)
-            "recheck_days": list(DEFAULT_RECHECK_DAYS),
+            # Re-checks (hours after publication): engagement, edits, deletions
+            "recheck_hours": list(DEFAULT_RECHECK_HOURS),
             "full_recheck": False,  # re-request every stored message (deletion audit)
             "max_rechecks_per_channel": 5000,
             "date_bounds_timezone": "UTC",  # timezone of start/end date in the config
             "collect_profiles": True,  # store user/group/channel profiles sent with messages
+            # Media: metadata is always stored; local copies only if switched on
+            "media_download": False,
+            "media_categories": [
+                "photo",
+                "video",
+                "video_note",
+                "gif",
+                "voice",
+                "audio",
+            ],
+            "media_max_mb": 20,
         }
 
     def scraper_done(self, phone: str) -> None:
@@ -183,6 +206,13 @@ class ScrapeHandler:
     def set_run_id(self, run_id: str) -> None:
         with self._run_lock:
             self._run_id = run_id
+
+    def add_job_finished_listener(self, callback) -> None:
+        self._job_finished_listeners.append(callback)
+
+    def notify_job_finished(self) -> None:
+        for callback in list(self._job_finished_listeners):
+            callback()
 
     def pop_run_id(self):
         """Return and clear the run ID atomically (only one worker closes a run)."""

@@ -43,7 +43,8 @@ NOT_PSEUDONYMIZED: tuple[str, ...] = (
     "Usernames in message_mentions and Telegram links (t.me/...) in message_urls",
     "Channel and group IDs, usernames and titles",
     "Signatures of channel posts (post_author), which may be names of real persons",
-    "Bot IDs (via_bot_id), media identifiers, URLs, engagement figures, timestamps",
+    "Bot IDs (via_bot_id), media identifiers and file names, URLs, engagement figures, "
+    "timestamps",
     "Profiles of channels and groups (titles, usernames, flags, member counts)",
     "Account variables of users: bot, premium, verified, scam, fake, deleted, "
     "restricted and support flags, language, online status and the coarse ID bucket",
@@ -145,6 +146,79 @@ EXPLANATION: tuple[ExplanationSection, ...] = (
         ),
     ),
 )
+
+
+DELETION_EXPLANATION: tuple[ExplanationSection, ...] = (
+    ExplanationSection(
+        "Why this matters",
+        (
+            "Telegram messages are ephemeral: authors, admins and bots delete "
+            "messages, groups use self-destruct timers. Deletions are frequent, "
+            "happen early and are not random, which biases content and network "
+            "analyses (Buehling 2023, Communication Methods and Measures).",
+            "FROG keeps messages it has observed and marks later disappearances "
+            "(deleted or expired). Messages deleted before FROG saw them appear as "
+            "gaps in the message IDs (file id_gaps.csv, quality_channels.csv).",
+        ),
+    ),
+    ExplanationSection(
+        "Option: include reconstructed messages (digital zombies)",
+        (
+            "Forwarded copies keep the original channel and message ID and survive "
+            "the deletion of the original. FROG finds such copies of missing "
+            "messages in your collected channels and exports them in "
+            "reconstructed_messages.csv, clearly separated from observed messages.",
+            "Ethics: authors deleted these messages. Their restoration touches the "
+            "right to erasure (Art. 17 GDPR); Art. 17(3)(d) allows exceptions for "
+            "scientific research only insofar as erasure would seriously impair "
+            "the research objectives. Decide and document this per project.",
+        ),
+    ),
+    ExplanationSection(
+        "Option: redact content of disappeared messages",
+        (
+            "Removes text, raw JSON and media file names of messages that were "
+            "deleted or expired after FROG observed them. IDs, timestamps, type, "
+            "engagement and the fact of deletion stay, so analyses of deletion "
+            "remain possible without re-publishing deleted content.",
+            "Cannot be combined with reconstructed messages.",
+        ),
+    ),
+)
+
+MEDIA_EXPLANATION: tuple[ExplanationSection, ...] = (
+    ExplanationSection(
+        "Always stored (no download)",
+        (
+            "Type, MIME type, size, duration, dimensions, file name and Telegram's "
+            "file ID of every photo and document. The file ID stays the same when "
+            "a file is forwarded or re-posted, so identical media can be traced "
+            "across channels without downloading anything.",
+        ),
+    ),
+    ExplanationSection(
+        "Optional: download files",
+        (
+            "Only the selected types up to the maximum size are downloaded, each "
+            "file once (stored by SHA-256 in AppData/media). Deleted messages lose "
+            "their media on Telegram; local copies preserve them.",
+            "Caution: channels studied for extremism may contain illegal content "
+            "(e.g. terrorist propaganda, depictions of abuse). Possessing such "
+            "files can be a criminal offence. Clarify secure storage and legal "
+            "grounds with your institution before switching this on; prefer "
+            "narrow type and size limits.",
+        ),
+    ),
+)
+
+
+def sections_markdown(title: str, sections: tuple[ExplanationSection, ...]) -> str:
+    lines = [f"# {title}", ""]
+    for section in sections:
+        lines += [f"## {section.title}", ""]
+        lines += [f"- {item}" for item in section.items]
+        lines.append("")
+    return "\n".join(lines)
 
 
 def explanation_markdown() -> str:

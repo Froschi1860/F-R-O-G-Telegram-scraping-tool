@@ -197,9 +197,18 @@ const handleExportNameIdMappingsBtnClick = async e => {
 const handleExportDatasetBtnClick = async e => {
   const responseField = document.getElementById("export-dataset-info")
   const privacy = getExportPrivacy()
+  const includeReconstructions = document.getElementById("export-include-reconstructions").checked
+  const redactDeleted = document.getElementById("export-redact-deleted").checked
+  if (includeReconstructions && redactDeleted) {
+    return responseField.innerHTML = "Reconstructed messages cannot be exported while deleted content is redacted. Please choose one option."
+  }
   deactivateBtn("export-dataset-btn", "Exporting...")
   responseField.innerHTML = "Exporting research dataset..."
-  const res = await apiPost("/data/export-dataset", privacy)
+  const res = await apiPost("/data/export-dataset", {
+    ...privacy,
+    include_reconstructions: includeReconstructions,
+    redact_deleted: redactDeleted
+  })
   activateBtn("export-dataset-btn", handleExportDatasetBtnClick, "Export research dataset")
   if (res.status === 201) {
     const rows = Object.values(res.rows).reduce((a, b) => a + b, 0)

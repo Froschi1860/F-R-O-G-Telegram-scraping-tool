@@ -142,15 +142,13 @@ def save_meta_data(db: Database, channel_id: int, meta: ChannelMeta) -> None:
     now = utc_now()
     with db.transaction() as conn:
         channel_store.ensure_channel(db, channel_id, now)
+        channel_store.set_accessible(
+            db, channel_id, meta.accessible(), now, reason="name_id_lookup"
+        )
         conn.execute(
-            "UPDATE channels SET accessible = ?, last_msg_id = ?, "
+            "UPDATE channels SET last_msg_id = ?, "
             "last_access_at = COALESCE(?, last_access_at) WHERE channel_id = ?",
-            (
-                int(meta.accessible()),
-                meta.last_msg_id(),
-                _parse_access(meta.last_access()),
-                channel_id,
-            ),
+            (meta.last_msg_id(), _parse_access(meta.last_access()), channel_id),
         )
         for ref in meta.refs():
             channel_store.add_ref(db, channel_id, ref, now)

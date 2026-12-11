@@ -197,18 +197,14 @@ def test_deletion_and_reappearance(db: Database, run_id: str) -> None:
         run_id=run_id,
         observed_at=T0 + timedelta(hours=1),
     )
-    assert (
-        record_missing(
-            db, CHANNEL, [2, 99], run_id=None, observed_at=T0 + timedelta(days=1)
-        )
-        == 1
+    first = record_missing(
+        db, CHANNEL, [2, 99], run_id=None, observed_at=T0 + timedelta(days=1)
     )
-    assert (
-        record_missing(
-            db, CHANNEL, [2], run_id=None, observed_at=T0 + timedelta(days=2)
-        )
-        == 0
+    assert (first.deleted, first.expired) == (1, 0)
+    again = record_missing(
+        db, CHANNEL, [2], run_id=None, observed_at=T0 + timedelta(days=2)
     )
+    assert (again.deleted, again.expired) == (0, 0)
     event = db.connection().execute("SELECT * FROM message_events").fetchone()
     assert event["event_type"] == "deleted"
     assert event["previous_seen_at"] == "2026-03-01T13:00:00.000000Z"
@@ -236,7 +232,7 @@ def test_due_rechecks_follow_the_schedule(db: Database, run_id: str) -> None:
 
     def due(days: float) -> list[int]:
         return due_rechecks(
-            db, CHANNEL, now=T0 + timedelta(days=days), schedule_days=(1, 7, 30)
+            db, CHANNEL, now=T0 + timedelta(days=days), schedule_hours=(24, 168, 720)
         )
 
     assert due(0.5) == []

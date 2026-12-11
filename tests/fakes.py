@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 from telethon import utils
 from telethon._updates import EntityCache
-from telethon.errors import ChannelPrivateError, FloodWaitError
+from telethon.errors import ChannelInvalidError, ChannelPrivateError, FloodWaitError
 from telethon.tl import types
 
 UTC = timezone.utc
@@ -37,6 +37,7 @@ def make_message(
     from_user: int | None = None,
     edit_date: datetime | None = None,
     restriction: Sequence[tuple[str, str, str]] = (),
+    ttl_period: int | None = None,
     replies_channel_id: int | None = None,
     post_author: str | None = None,
 ) -> types.Message:
@@ -67,6 +68,7 @@ def make_message(
         ),
         edit_date=edit_date,
         post_author=post_author,
+        ttl_period=ttl_period,
         reactions=(
             types.MessageReactions(
                 results=[
@@ -93,7 +95,11 @@ class FakeChannel:
     title: str = "Test Channel"
     messages: dict[int, Any] = field(default_factory=dict)
     private: bool = False
+    missing: bool = False  # channel deleted / not found
     flood_wait: int | None = None
+    # Bytes returned by download_media per message ID (None -> unavailable)
+    files: dict[int, bytes] = field(default_factory=dict)
+    failing_downloads: set[int] = field(default_factory=set)
     # Users/channels Telegram delivers alongside the messages (response "users"/"chats").
     entities: list[Any] = field(default_factory=list)
 
@@ -114,13 +120,35 @@ class FakeChannel:
 class FakeTelegramClient:
     """Implements ``get_entity``/``get_messages`` with Telethon's semantics."""
 
-    def __init__(self, *channels: FakeChannel) -> None:
+    def __init__(self, *channels: FakeChannel, phone: str | None = "491510000") -> None:
         self.channels = {channel.channel_id: channel for channel in channels}
         self.calls: list[dict[str, Any]] = []
+        self.downloads: list[int] = []
+        self.phone = phone
+        self.started = False
+        self.disconnected = False
+
+    async def start(self) -> None:
+        self.started = True
+
+    async def disconnect(self) -> None:
+        self.disconnected = True
+
+    async def get_me(self) -> Any:
+        return SimpleNamespace(phone=self.phone)
 
     def _channel(self, entity: Any) -> FakeChannel:
-        channel_id = entity if isinstance(entity, int) else entity.id
-        channel = self.channels[channel_id]
+        if isinstance(entity, str):
+            name = entity.lstrip("@").split("/")[-1].lower()
+            matches = [c for c in self.channels.values() if (c.username or "") == name]
+            if not matches:
+                raise ValueError(f'No user has "{entity}" as username')
+            channel = matches[0]
+        else:
+            channel_id = entity if isinstance(entity, int) else entity.id
+            channel = self.channels[channel_id]
+        if channel.missing:
+            raise ChannelInvalidError(request=None)
         if channel.private:
             raise ChannelPrivateError(request=None)
         if channel.flood_wait is not None:
@@ -129,6 +157,14 @@ class FakeTelegramClient:
 
     async def get_entity(self, entity: Any) -> types.Channel:
         return self._channel(entity).entity()
+
+    async def download_media(self, message: Any, file: Any = None) -> bytes | None:
+        channel_id = message.peer_id.channel_id
+        channel = self.channels[channel_id]
+        self.downloads.append(message.id)
+        if message.id in channel.failing_downloads:
+            raise ConnectionError("download interrupted")
+        return channel.files.get(message.id)
 
     async def get_messages(
         self,
@@ -256,4 +292,45 @@ def make_user(
             if photo_id is not None
             else None
         ),
+    )
+
+
+def photo_media(photo_id: int, size: int = 1000) -> types.MessageMediaPhoto:
+    return types.MessageMediaPhoto(
+        photo=types.Photo(
+            id=photo_id,
+            access_hash=1,
+            file_reference=b"\x00",
+            date=T0,
+            sizes=[types.PhotoSize(type="x", w=800, h=600, size=size)],
+            dc_id=2,
+        )
+    )
+
+
+def document_media(
+    document_id: int,
+    *,
+    mime: str = "video/mp4",
+    size: int = 5000,
+    video: bool = True,
+    file_name: str | None = None,
+) -> types.MessageMediaDocument:
+    attributes: list[Any] = []
+    if video:
+        attributes.append(types.DocumentAttributeVideo(duration=12.5, w=1280, h=720))
+    if file_name:
+        attributes.append(types.DocumentAttributeFilename(file_name=file_name))
+    return types.MessageMediaDocument(
+        document=types.Document(
+            id=document_id,
+            access_hash=1,
+            file_reference=b"\x00",
+            date=T0,
+            mime_type=mime,
+            size=size,
+            dc_id=2,
+            attributes=attributes,
+        ),
+        video=video or None,
     )

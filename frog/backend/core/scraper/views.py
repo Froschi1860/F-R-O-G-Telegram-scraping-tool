@@ -12,18 +12,97 @@ from frog.backend.core.interface_classes.ClientHandler import (
     disconnect_client,
 )
 from frog.backend.core.interface_classes.Channel import query_meta_data
-from frog.backend.core.db import project_pseudonymizer, sqlite_db
-from frog.collection.collector import CollectionConfig
-from frog.storage.runs import add_seeds, finish_run, start_run
+from frog.backend.core.db import sqlite_db
+from frog.storage.runs import add_seeds
 from frog.backend.core.scraper_util.mapper_util import map_ref_to_id
-from .util import start_scraper_thread
+from .util import start_scrape_job
+from .monitor import MonitorScheduler
+from frog.collection.collector import CollectionConfig
+from frog.collection.media import MEDIA_CATEGORIES
+from frog.storage.privacy import MEDIA_EXPLANATION
+
+monitor_scheduler = MonitorScheduler(
+    lambda refs: start_scrape_job(scrape_handler, client_handler, refs, "monitor"),
+    scrape_handler,
+)
 
 
 @scraper_route.route("/")
 def start_scraper(scrape_handler=scrape_handler):
     return render_template(
-        "scraper.html", active_scrapers=scrape_handler.any_active_scraper()
+        "scraper.html",
+        active_scrapers=scrape_handler.any_active_scraper(),
+        media_sections=MEDIA_EXPLANATION,
+        media_categories=sorted(MEDIA_CATEGORIES),
     )
+
+
+MEASUREMENT_KEYS = (
+    "recheck_hours",
+    "full_recheck",
+    "collect_profiles",
+    "media_download",
+    "media_categories",
+    "media_max_mb",
+)
+
+
+def measurement_settings(cfg: dict) -> dict:
+    return {key: cfg[key] for key in MEASUREMENT_KEYS}
+
+
+@scraper_route.route("/measurement-config", methods=["GET", "PUT"])
+def scraper_route_measurement_config():
+    """Re-check schedule, profiles and media options (Baustein 1b)."""
+    if request.method == "GET":
+        return jsonify(measurement_settings(scrape_handler.cfg()))
+    if scrape_handler.any_active_scraper():
+        return make_response(
+            {"message": "Scraper is active. Only possible when no scraper is running."},
+            409,
+        )
+    body = request.json or {}
+    current = measurement_settings(scrape_handler.cfg())
+    updated = {key: body.get(key, current[key]) for key in MEASUREMENT_KEYS}
+    try:
+        updated["recheck_hours"] = sorted({float(h) for h in updated["recheck_hours"]})
+        updated["full_recheck"] = bool(updated["full_recheck"])
+        updated["collect_profiles"] = bool(updated["collect_profiles"])
+        updated["media_download"] = bool(updated["media_download"])
+        updated["media_categories"] = sorted(
+            {str(c) for c in updated["media_categories"]}
+        )
+        updated["media_max_mb"] = float(updated["media_max_mb"])
+        CollectionConfig(  # validates all values
+            recheck_hours=tuple(updated["recheck_hours"]),
+            media_download=updated["media_download"],
+            media_categories=tuple(updated["media_categories"]),
+            media_max_mb=updated["media_max_mb"],
+            media_dir="validation-only",
+        )
+    except (TypeError, ValueError) as e:
+        return make_response({"message": f"Invalid settings: {e}"}, 400)
+    for key, value in updated.items():
+        scrape_handler.set_cfg(key, value)
+    return jsonify(measurement_settings(scrape_handler.cfg()))
+
+
+@scraper_route.route("/monitor", methods=["GET", "POST", "DELETE"])
+def scraper_route_monitor():
+    """Repeat the scraper job for a list of channels every N minutes."""
+    if request.method == "GET":
+        return jsonify(monitor_scheduler.status())
+    if request.method == "DELETE":
+        return jsonify(monitor_scheduler.stop())
+    body = request.json or {}
+    refs = body.get("refs")
+    interval = body.get("interval_minutes")
+    if not isinstance(refs, list) or not isinstance(interval, (int, float)):
+        return make_response(
+            {"message": "A list of references and an interval are necessary."}, 400
+        )
+    status, result = monitor_scheduler.start([str(r) for r in refs], float(interval))
+    return make_response(jsonify(result), status)
 
 
 @scraper_route.route("/active-scrapers")
@@ -103,45 +182,8 @@ async def scrape_channels():
             add_seeds(sqlite_db, run_id, [str(ref) for ref in refs])
         return make_response({"jobs": scrape_handler.scraper_queue().qsize()}, 201)
     if request.method == "POST":
-        try:
-            scrape_handler.create_scraper_queue(refs)
-        except ValueError:
-            return make_response({"message": "Scraper jobs already scheduled."}, 409)
-        scrape_handler.reset_errors_on_scrape()
-        ready_credentials = [
-            cred
-            for cred in query_all_credentials()
-            if client_handler.is_ready_for_scraping(cred)
-        ]
-        # Provenance: one run per scraper job (configuration, seeds, accounts).
-        run_id = start_run(
-            sqlite_db,
-            run_type="scrape",
-            config=CollectionConfig.from_legacy_cfg(
-                scrape_handler.cfg()
-            ).to_json_dict(),
-            seeds=[str(ref) for ref in refs],
-            accounts=[
-                project_pseudonymizer.account(cred.phone())
-                for cred in ready_credentials
-            ],
-        )
-        if len(ready_credentials) == 0:
-            finish_run(sqlite_db, run_id, status="failed")
-            scrape_handler.reset_queue()
-            return make_response({"message": "No scrapers available."}, 404)
-        scrape_handler.set_run_id(run_id)
-        scraper_threads = list()
-        for cred in ready_credentials:
-            scraper_threads.append(
-                start_scraper_thread(scrape_handler, client_handler, cred)
-            )
-        body = jsonify(
-            {
-                "threads": len(scraper_threads),
-            }
-        )
-        return make_response(body, 201)
+        status, body = start_scrape_job(scrape_handler, client_handler, refs, "manual")
+        return make_response(jsonify(body), status)
 
 
 @scraper_route.route("/abort-scraper", methods=["DELETE"])

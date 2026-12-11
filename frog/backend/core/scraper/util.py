@@ -5,6 +5,7 @@ import queue
 import telethon
 from telethon.errors import ChannelPrivateError
 from frog.backend.core.db import project_pseudonymizer, sqlite_db
+from frog.backend.core.paths import media_dir
 from frog.backend.core.interface_classes.ErrorLog import (
     write_error_log,
     FLOOD_WAIT_ABORT_THRESHOLD,
@@ -53,6 +54,49 @@ def run_scraper_thread(
     loop.close()
 
 
+def collection_config(scrape_handler: ScrapeHandler) -> CollectionConfig:
+    """GUI settings -> collection config (media files go to AppData/media)."""
+    return CollectionConfig.from_legacy_cfg(
+        {**scrape_handler.cfg(), "media_dir": media_dir}
+    )
+
+
+def start_scrape_job(
+    scrape_handler: ScrapeHandler, client_handler: ClientHandler, refs: list, mode: str
+) -> tuple:
+    """Start one scraper job (button or monitoring cycle). Returns (status, body)."""
+    try:
+        scrape_handler.create_scraper_queue(refs)
+    except ValueError:
+        return 409, {"message": "Scraper jobs already scheduled."}
+    scrape_handler.reset_errors_on_scrape()
+    ready_credentials = [
+        cred
+        for cred in query_all_credentials()
+        if client_handler.is_ready_for_scraping(cred)
+    ]
+    # Provenance: one run per scraper job (configuration, seeds, accounts).
+    run_id = start_run(
+        sqlite_db,
+        run_type="scrape",
+        config={**collection_config(scrape_handler).to_json_dict(), "mode": mode},
+        seeds=[str(ref) for ref in refs],
+        accounts=[
+            project_pseudonymizer.account(cred.phone()) for cred in ready_credentials
+        ],
+    )
+    if len(ready_credentials) == 0:
+        finish_run(sqlite_db, run_id, status="failed")
+        scrape_handler.reset_queue()
+        return 404, {"message": "No scrapers available."}
+    scrape_handler.set_run_id(run_id)
+    threads = [
+        start_scraper_thread(scrape_handler, client_handler, cred)
+        for cred in ready_credentials
+    ]
+    return 201, {"threads": len(threads), "run_id": run_id}
+
+
 def finish_run_if_last_worker(scrape_handler: ScrapeHandler, phone: str) -> None:
     """Mark this worker as done; the last active worker closes the provenance run."""
     scrape_handler.scraper_done(phone)
@@ -67,6 +111,7 @@ def finish_run_if_last_worker(scrape_handler: ScrapeHandler, phone: str) -> None
         else "completed_with_errors"
     )
     finish_run(sqlite_db, run_id, status=status)
+    scrape_handler.notify_job_finished()
 
 
 ## Create an intermediary function that maps ref to id and consumes queue to call scrape_single_channel
@@ -119,7 +164,7 @@ async def scrape_single_channel(
 ) -> None:
     phone = credentials.as_dict()["phone"]
     channel_id = scrape_handler.cur_id(phone)
-    config = CollectionConfig.from_legacy_cfg(scrape_handler.cfg())
+    config = collection_config(scrape_handler)
     run_id = scrape_handler.run_id()
     own_run = run_id is None
     if own_run:

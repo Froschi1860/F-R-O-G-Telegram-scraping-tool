@@ -18,6 +18,7 @@ import frog
 from frog.collection.timeutil import to_utc_iso, utc_now
 from frog.storage.database import Database
 from frog.storage.messages import IngestStats
+from frog.storage.quality import channel_quality, quality_markdown
 
 RUN_TYPES = frozenset({"scrape", "recheck", "legacy_import"})
 RUN_FINAL_STATUSES = frozenset(
@@ -203,7 +204,8 @@ def finish_channel(
             "watermark_after = ?, new_messages = ?, refetched_messages = ?, "
             "rechecked_messages = ?, edited_messages = ?, deleted_messages = ?, "
             "reappeared_messages = ?, moderation_changes = ?, profiles_new = ?, "
-            "profiles_changed = ?, error_type = ?, error_message = ? WHERE id = ?",
+            "profiles_changed = ?, expired_messages = ?, media_downloaded = ?, "
+            "error_type = ?, error_message = ? WHERE id = ?",
             (
                 status,
                 to_utc_iso(finished_at),
@@ -218,6 +220,8 @@ def finish_channel(
                 stats.moderation_changes,
                 stats.profiles_new,
                 stats.profiles_changed,
+                stats.expired,
+                stats.media_downloaded,
                 error_type,
                 error_message,
                 row_id,
@@ -281,7 +285,9 @@ def run_summary(db: Database, run_id: str) -> RunSummary:
         "COALESCE(SUM(reappeared_messages), 0) AS reappeared_messages, "
         "COALESCE(SUM(moderation_changes), 0) AS moderation_changes, "
         "COALESCE(SUM(profiles_new), 0) AS profiles_new, "
-        "COALESCE(SUM(profiles_changed), 0) AS profiles_changed "
+        "COALESCE(SUM(profiles_changed), 0) AS profiles_changed, "
+        "COALESCE(SUM(expired_messages), 0) AS expired_messages, "
+        "COALESCE(SUM(media_downloaded), 0) AS media_downloaded "
         "FROM scrape_run_channels WHERE run_id = ?",
         (run_id,),
     ).fetchone()
@@ -335,7 +341,9 @@ def methods_summary(db: Database, run_id: str) -> str:
             f"{summary.totals['refetched_messages']} known messages were re-fetched and "
             f"{summary.totals['rechecked_messages']} were re-checked by ID; "
             f"{summary.totals['edited_messages']} edits, "
-            f"{summary.totals['deleted_messages']} disappearances (deletions) and "
+            f"{summary.totals['deleted_messages']} deletions, "
+            f"{summary.totals['expired_messages']} expiries of self-destructing "
+            "messages and "
             f"{summary.totals['moderation_changes']} changes in platform moderation "
             "state were detected. Profiles of users, groups and channels delivered "
             "by Telegram together with the messages were stored without additional "
@@ -347,10 +355,24 @@ def methods_summary(db: Database, run_id: str) -> str:
             "Engagement metrics (views, forwards, replies, reactions) were stored as "
             "time-stamped snapshots together with each message's age at observation; "
             "re-check thresholds were "
-            f"{config.get('recheck_days', 'n/a')} days after publication. All timestamps "
+            f"{config.get('recheck_hours', 'n/a')} hours after publication. All timestamps "
             "are stored in UTC. Identifiers were stored as delivered by Telegram; "
             "whether and how a published dataset was pseudonymised is documented in "
             "the manifest of the respective export."
+        ),
+        "",
+        quality_markdown(
+            channel_quality(
+                db,
+                [
+                    int(row[0])
+                    for row in db.connection().execute(
+                        "SELECT DISTINCT channel_id FROM scrape_run_channels "
+                        "WHERE run_id = ?",
+                        (run_id,),
+                    )
+                ],
+            )
         ),
         "",
         "Collection configuration:",

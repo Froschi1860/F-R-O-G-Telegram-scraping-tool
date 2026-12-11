@@ -24,18 +24,57 @@ from typing import Any
 
 from frog.collection.timeutil import to_utc_iso, utc_now
 from frog.storage.database import Database
-from frog.storage.privacy import ExportPrivacy, explanation_markdown
+from frog.storage.privacy import (
+    DELETION_EXPLANATION,
+    ExportPrivacy,
+    explanation_markdown,
+    sections_markdown,
+)
+from frog.storage.quality import channel_quality
 from frog.storage.runs import environment_info
 
 Row = dict[str, Any]
-Transform = Callable[[Row, ExportPrivacy], Row]
 
 
-def _identity(row: Row, privacy: ExportPrivacy) -> Row:
+class ExportOptionsError(ValueError):
+    """Contradictory export options."""
+
+
+@dataclass(frozen=True)
+class ExportOptions:
+    privacy: ExportPrivacy
+    include_reconstructions: bool = False
+    redact_deleted: bool = False
+
+    def __post_init__(self) -> None:
+        if self.include_reconstructions and self.redact_deleted:
+            raise ExportOptionsError(
+                "reconstructed messages cannot be exported while the content of "
+                "deleted messages is redacted"
+            )
+
+    def manifest(self) -> dict[str, Any]:
+        return {
+            "include_reconstructions": self.include_reconstructions,
+            "redact_deleted_content": self.redact_deleted,
+        }
+
+
+Transform = Callable[[Row, ExportOptions], Row]
+
+
+def _disappeared(row: Row, options: ExportOptions, column: str) -> bool:
+    return options.redact_deleted and row.get(column) is not None
+
+
+def _identity(row: Row, options: ExportOptions) -> Row:
     return row
 
 
-def _messages(row: Row, privacy: ExportPrivacy) -> Row:
+def _messages(row: Row, options: ExportOptions) -> Row:
+    privacy = options.privacy
+    if _disappeared(row, options, "disappearance_cause"):
+        row["text"] = None
     row["sender_peer_id"] = privacy.peer(row["sender_type"], row["sender_peer_id"])
     row["reply_to_peer_id"] = privacy.peer(
         row["reply_to_peer_type"], row["reply_to_peer_id"]
@@ -43,12 +82,24 @@ def _messages(row: Row, privacy: ExportPrivacy) -> Row:
     return row
 
 
-def _versions(row: Row, privacy: ExportPrivacy) -> Row:
-    row["raw_json"] = privacy.raw_json(row["raw_json"])
+def _versions(row: Row, options: ExportOptions) -> Row:
+    if _disappeared(row, options, "message_disappearance_cause"):
+        row["text"] = None
+        row["raw_json"] = None
+        return row
+    row["raw_json"] = options.privacy.raw_json(row["raw_json"])
     return row
 
 
-def _forwards(row: Row, privacy: ExportPrivacy) -> Row:
+def _media(row: Row, options: ExportOptions) -> Row:
+    if _disappeared(row, options, "message_disappearance_cause"):
+        row["file_name"] = None
+        row["local_path"] = None
+    return row
+
+
+def _forwards(row: Row, options: ExportOptions) -> Row:
+    privacy = options.privacy
     row["from_peer_id"] = privacy.peer(row["from_peer_type"], row["from_peer_id"])
     row["saved_from_peer_id"] = privacy.peer(
         row["saved_from_peer_type"], row["saved_from_peer_id"]
@@ -58,8 +109,8 @@ def _forwards(row: Row, privacy: ExportPrivacy) -> Row:
     return row
 
 
-def _mentions(row: Row, privacy: ExportPrivacy) -> Row:
-    row["user_id"] = privacy.user(row["user_id"])
+def _mentions(row: Row, options: ExportOptions) -> Row:
+    row["user_id"] = options.privacy.user(row["user_id"])
     return row
 
 
@@ -72,8 +123,9 @@ _PROFILE_IDENTIFYING = (
 )
 
 
-def _profiles(row: Row, privacy: ExportPrivacy) -> Row:
+def _profiles(row: Row, options: ExportOptions) -> Row:
     """Users: pseudonymised ID; names etc. removed (bots keep their public names)."""
+    privacy = options.privacy
     if row["peer_type"] != "user" or not privacy.enabled:
         return row
     row["peer_id"] = privacy.user(row["peer_id"])
@@ -86,7 +138,7 @@ def _profiles(row: Row, privacy: ExportPrivacy) -> Row:
     return row
 
 
-def _legacy_imports(row: Row, privacy: ExportPrivacy) -> Row:
+def _legacy_imports(row: Row, options: ExportOptions) -> Row:
     # Local file system paths of the researcher are not part of the dataset.
     row["source_path"] = PureWindowsPath(str(row["source_path"])).name
     return row
@@ -98,6 +150,7 @@ class TableSpec:
     query: str
     description: str
     transform: Transform = _identity
+    only_with_reconstructions: bool = False
 
 
 TABLES: tuple[TableSpec, ...] = (
@@ -123,13 +176,16 @@ TABLES: tuple[TableSpec, ...] = (
         "text, media_type, grouped_id, post_author, sender_type, sender_peer_id, "
         "via_bot_id, reply_to_msg_id, reply_to_top_id, reply_to_peer_type, "
         "reply_to_peer_id, replies_channel_id, service_action, moderation_json, "
-        "deleted_detected_at, deleted_run_id FROM messages ORDER BY channel_id, message_id",
+        "ttl_period, deleted_detected_at, disappearance_cause, deleted_run_id "
+        "FROM messages ORDER BY channel_id, message_id",
         "Current state of every message (one row per channel_id + message_id).",
         _messages,
     ),
     TableSpec(
         "message_versions",
-        "SELECT * FROM message_versions ORDER BY channel_id, message_id, version",
+        "SELECT v.*, m.disappearance_cause AS message_disappearance_cause "
+        "FROM message_versions AS v JOIN messages AS m USING (channel_id, message_id) "
+        "ORDER BY v.channel_id, v.message_id, v.version",
         "Every content version of a message incl. the raw Telegram JSON.",
         _versions,
     ),
@@ -141,7 +197,34 @@ TABLES: tuple[TableSpec, ...] = (
     TableSpec(
         "message_events",
         "SELECT * FROM message_events ORDER BY channel_id, message_id, observed_at",
-        "Edits, deletions, reappearances and moderation changes.",
+        "Edits, deletions, expiries, reappearances and moderation changes.",
+    ),
+    TableSpec(
+        "message_media",
+        "SELECT mm.*, m.disappearance_cause AS message_disappearance_cause "
+        "FROM message_media AS mm JOIN messages AS m USING (channel_id, message_id) "
+        "ORDER BY mm.channel_id, mm.message_id",
+        "Media metadata (type, size, duration, Telegram file ID) and download status.",
+        _media,
+    ),
+    TableSpec(
+        "channel_events",
+        "SELECT * FROM channel_events ORDER BY channel_id, observed_at",
+        "Channels becoming inaccessible (private, not found) or accessible again.",
+    ),
+    TableSpec(
+        "id_gaps",
+        "SELECT * FROM v_id_gaps ORDER BY channel_id, gap_start",
+        "Ranges of message IDs never observed (deleted before collection or not "
+        "collected).",
+    ),
+    TableSpec(
+        "reconstructed_messages",
+        "SELECT * FROM v_reconstructable_messages "
+        "ORDER BY channel_id, message_id, copy_channel_id, copy_message_id",
+        "Missing messages reconstructed from forwarded copies in other collected "
+        "channels (one row per copy). Exported only on request.",
+        only_with_reconstructions=True,
     ),
     TableSpec(
         "message_forwards",
@@ -224,6 +307,17 @@ def _target_folder(
     return candidate
 
 
+def _write_csv(path: Path, columns: list[str], rows: Any) -> int:
+    count = 0
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(columns)
+        for row in rows:
+            writer.writerow(["" if row[c] is None else row[c] for c in columns])
+            count += 1
+    return count
+
+
 def _readme(manifest: dict[str, Any]) -> str:
     privacy = manifest["privacy"]
     status = (
@@ -252,6 +346,17 @@ def _readme(manifest: dict[str, Any]) -> str:
             f"| `{table['file']}` | {table['rows']} | {table['description']} |"
         )
     lines.append("")
+    deletions = manifest["deletions"]
+    lines += [
+        "Reconstructed messages included: "
+        f"{'yes' if deletions['include_reconstructions'] else 'no'}. "
+        "Content of disappeared messages redacted: "
+        f"{'yes' if deletions['redact_deleted_content'] else 'no'}.",
+        "",
+        sections_markdown("Ephemerality and deleted messages", DELETION_EXPLANATION)
+        .replace("# ", "## ", 1)
+        .replace("\n## ", "\n### "),
+    ]
     if privacy["pseudonymized"]:
         lines.append(
             explanation_markdown().replace(
@@ -266,9 +371,12 @@ def export_dataset(
     output_root: str | Path,
     privacy: ExportPrivacy,
     *,
+    include_reconstructions: bool = False,
+    redact_deleted: bool = False,
     clock: Callable[[], datetime] = utc_now,
 ) -> DatasetExportReport:
     """Write all research tables of ``db`` into a new folder below ``output_root``."""
+    options = ExportOptions(privacy, include_reconstructions, redact_deleted)
     root = Path(output_root)
     if not root.is_dir():
         raise FileNotFoundError(f"output directory {root} does not exist")
@@ -281,18 +389,18 @@ def export_dataset(
     conn.execute("BEGIN")  # one consistent snapshot across all tables
     try:
         for spec in TABLES:
+            if spec.only_with_reconstructions and not include_reconstructions:
+                continue
             cursor = conn.execute(spec.query)
             columns = [description[0] for description in cursor.description]
-            count = 0
-            with (folder / f"{spec.name}.csv").open(
-                "w", encoding="utf-8", newline=""
-            ) as handle:
-                writer = csv.writer(handle)
-                writer.writerow(columns)
-                for record in cursor:
-                    row = spec.transform(dict(zip(columns, record)), privacy)
-                    writer.writerow(["" if row[c] is None else row[c] for c in columns])
-                    count += 1
+            count = _write_csv(
+                folder / f"{spec.name}.csv",
+                columns,
+                (
+                    spec.transform(dict(zip(columns, record)), options)
+                    for record in cursor
+                ),
+            )
             row_counts[spec.name] = count
             tables.append(
                 {
@@ -302,6 +410,21 @@ def export_dataset(
                     "description": spec.description,
                 }
             )
+        quality = [q.as_row() for q in channel_quality(db)]
+        quality_columns = list(quality[0]) if quality else ["channel_id"]
+        row_counts["quality_channels"] = _write_csv(
+            folder / "quality_channels.csv", quality_columns, quality
+        )
+        tables.append(
+            {
+                "file": "quality_channels.csv",
+                "rows": row_counts["quality_channels"],
+                "columns": quality_columns,
+                "description": "Per channel: ID coverage, never-observed IDs, deletions "
+                "and expiries after observation, collection lag, reconstructable "
+                "messages.",
+            }
+        )
     finally:
         conn.execute("COMMIT")
     env = environment_info()
@@ -313,6 +436,7 @@ def export_dataset(
         "timezone": "UTC",
         "csv": {"encoding": "utf-8", "delimiter": ",", "null": ""},
         "privacy": privacy.manifest(),
+        "deletions": options.manifest(),
         "tables": tables,
     }
     (folder / "manifest.json").write_text(

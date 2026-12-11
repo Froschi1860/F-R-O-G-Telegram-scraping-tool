@@ -232,3 +232,114 @@ def test_scraper_worker_records_provenance(tmp_path: Path) -> None:
     assert result["handler_run_id"] is None
     assert result["active"] is False
     assert result["messages"] == 5
+
+
+GUI_1B_SCRIPT = textwrap.dedent("""
+    import json, sys, time, types
+    sys.executable = sys.argv[1]
+    webview = types.ModuleType("webview")
+    webview.token = "test-token"
+    webview.create_window = lambda *args, **kwargs: object()
+    sys.modules["webview"] = webview
+
+    from frog.backend.core import app
+    from frog.backend.core.db import sqlite_db
+    from frog.backend.core.globals import client_handler, scrape_handler
+    from frog.backend.core.scraper import util
+    from tests.fakes import FakeChannel, FakeTelegramClient, make_message
+
+    channel = FakeChannel(1001)
+    channel.add(make_message(1, text="first"))
+    fake_client = FakeTelegramClient(channel)
+
+    async def start_client(credentials, handler):
+        return fake_client
+
+    async def disconnect_client(credentials, client, handler):
+        return None
+
+    async def map_ref_to_id(client, ref):
+        return 1001
+
+    class CredentialStub:
+        def phone(self):
+            return "+49 151 0000"
+        def as_dict(self):
+            return {"phone": "+49 151 0000"}
+
+    util.start_client = start_client
+    util.disconnect_client = disconnect_client
+    util.map_ref_to_id = map_ref_to_id
+    util.query_all_credentials = lambda: [CredentialStub()]
+    client_handler.is_ready_for_scraping = lambda cred: True
+    client_handler.all_numbers_unable_to_scrape = lambda creds: False
+    scrape_handler.add_phone_number("+49 151 0000")  # registered account
+
+    client = app.test_client()
+    client.get("/")
+    result = {}
+    page = client.get("/scraper/").get_data(as_text=True)
+    result["scraper_page"] = all(token in page for token in (
+        "Measurement settings", "Start monitoring", "legal caution"))
+    result["cfg_default"] = client.get("/scraper/measurement-config").get_json()
+    bad = client.put("/scraper/measurement-config", json={"recheck_hours": [-1]})
+    result["cfg_bad"] = bad.status_code
+    good = client.put("/scraper/measurement-config", json={
+        "recheck_hours": [2, 1], "media_download": True, "media_categories": ["photo"]})
+    result["cfg_saved"] = good.get_json()
+
+    started = client.post("/scraper/monitor", json={"refs": ["@demo"],
+                                                    "interval_minutes": 0.005})
+    result["monitor_start"] = started.status_code
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        if client.get("/scraper/monitor").get_json()["cycles"] >= 3:
+            break
+        channel.add(make_message(len(channel.messages) + 1, text="new"))
+        time.sleep(0.2)
+    status = client.delete("/scraper/monitor", json={}).get_json()
+    result["monitor_stopped"] = [status["active"], status["cycles"] >= 3]
+    time.sleep(0.5)
+    rows = sqlite_db.connection().execute(
+        "SELECT status, config_json FROM scrape_runs").fetchall()
+    result["runs"] = [[r[0], json.loads(r[1])["mode"]] for r in rows]
+    result["messages"] = sqlite_db.connection().execute(
+        "SELECT COUNT(*) FROM messages").fetchone()[0]
+    dataset = client.post("/data/export-dataset", json={
+        "include_reconstructions": True, "redact_deleted": True})
+    result["conflict"] = dataset.status_code
+    dataset = client.post("/data/export-dataset", json={"include_reconstructions": True})
+    result["dataset_rows"] = sorted(dataset.get_json()["rows"])
+    data_page = client.get("/data/").get_data(as_text=True)
+    result["data_page"] = "digital zombies" in data_page
+    print(json.dumps(result))
+    """)
+
+
+def test_gui_monitoring_and_measurement_settings(tmp_path: Path) -> None:
+    completed = subprocess.run(
+        [sys.executable, "-c", GUI_1B_SCRIPT, str(tmp_path / "python")],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    result = json.loads(completed.stdout.strip().splitlines()[-1])
+    assert result["scraper_page"] is True
+    assert result["cfg_default"]["recheck_hours"] == [1, 6, 24, 168, 720]
+    assert result["cfg_default"]["media_download"] is False
+    assert result["cfg_bad"] == 400
+    assert result["cfg_saved"]["recheck_hours"] == [1.0, 2.0]
+    assert result["cfg_saved"]["media_categories"] == ["photo"]
+    assert result["monitor_start"] == 201
+    assert result["monitor_stopped"] == [False, True]
+    assert len(result["runs"]) >= 3
+    assert all(mode == "monitor" for _status, mode in result["runs"])
+    assert all(status == "completed" for status, _mode in result["runs"])
+    assert result["messages"] >= 2, "messages posted between cycles are captured"
+    assert result["conflict"] == 400
+    assert "reconstructed_messages" in result["dataset_rows"]
+    assert "quality_channels" in result["dataset_rows"]
+    assert result["data_page"] is True

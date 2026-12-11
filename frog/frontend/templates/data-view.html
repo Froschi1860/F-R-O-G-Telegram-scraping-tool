@@ -48,6 +48,25 @@
           forwards, URLs, mentions, hashtags, provenance) as CSV into a new folder,
           together with a manifest and a README. Timestamps are UTC.
         </p>
+        <div>
+          <input type="checkbox" id="export-include-reconstructions">
+          <label for="export-include-reconstructions">Include reconstructed messages (forwarded copies of deleted messages)</label>
+        </div>
+        <div>
+          <input type="checkbox" id="export-redact-deleted">
+          <label for="export-redact-deleted">Redact content of messages deleted or expired after collection</label>
+        </div>
+        <details>
+          <summary>Deleted messages: what do these options do?</summary>
+          {% for section in deletion_sections %}
+          <h4>{{ section.title }}</h4>
+          <ul>
+            {% for item in section.items %}
+            <li>{{ item }}</li>
+            {% endfor %}
+          </ul>
+          {% endfor %}
+        </details>
         <button id="export-dataset-btn">Export research dataset</button>
         <p id="export-dataset-info"></p>
       </section>

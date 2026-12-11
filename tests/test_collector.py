@@ -241,7 +241,7 @@ def test_config_validation_and_legacy_mapping() -> None:
     with pytest.raises(ValueError):
         CollectionConfig(batch_size=0)
     with pytest.raises(ValueError):
-        CollectionConfig(recheck_days=(0,))
+        CollectionConfig(recheck_hours=(0,))
     with pytest.raises(ValueError):
         CollectionConfig(start_date=date(2026, 2, 1), end_date=date(2026, 1, 1))
     legacy = {
@@ -252,11 +252,13 @@ def test_config_validation_and_legacy_mapping() -> None:
         "force_full": False,
     }
     config = CollectionConfig.from_legacy_cfg(legacy)
-    assert (config.start_date, config.max_messages, config.recheck_days) == (
+    assert (config.start_date, config.max_messages, config.recheck_hours) == (
         date(2026, 1, 1),
         300,
-        (1, 7, 30),
+        (1, 6, 24, 168, 720),
     )
+    draft = CollectionConfig.from_legacy_cfg({**legacy, "recheck_days": [1, 7]})
+    assert draft.recheck_hours == (24.0, 168.0)
     forced = CollectionConfig.from_legacy_cfg({**legacy, "force_full": True})
     assert (forced.start_date, forced.max_messages, forced.force_full) == (
         None,

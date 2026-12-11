@@ -144,7 +144,8 @@ def test_dataset_export_without_pseudonymisation(
     )
     assert report.path.name == "frog_dataset_20260302T120000Z"
     assert {p.name for p in report.path.iterdir()} == (
-        {f"{spec.name}.csv" for spec in TABLES} | {"manifest.json", "README.md"}
+        {f"{spec.name}.csv" for spec in TABLES if not spec.only_with_reconstructions}
+        | {"quality_channels.csv", "manifest.json", "README.md"}
     )
     messages = _read(report.path, "messages")
     assert messages[0]["sender_peer_id"] == str(SENDER)

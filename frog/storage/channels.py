@@ -86,13 +86,42 @@ def update_profile(
 
 
 def set_accessible(
-    db: Database, channel_id: int, accessible: bool, at: datetime
-) -> None:
+    db: Database,
+    channel_id: int,
+    accessible: bool,
+    at: datetime,
+    *,
+    reason: str | None = None,
+    run_id: str | None = None,
+    detail: str | None = None,
+) -> bool:
+    """Set accessibility; a change is logged in ``channel_events``. Returns True on change."""
+    stamp = to_utc_iso(at)
     with db.transaction() as conn:
+        row = conn.execute(
+            "SELECT accessible FROM channels WHERE channel_id = ?", (channel_id,)
+        ).fetchone()
+        if row is None:
+            return False
         conn.execute(
             "UPDATE channels SET accessible = ?, last_access_at = ? WHERE channel_id = ?",
-            (int(accessible), to_utc_iso(at), channel_id),
+            (int(accessible), stamp, channel_id),
         )
+        if bool(row["accessible"]) == accessible:
+            return False
+        conn.execute(
+            "INSERT INTO channel_events (channel_id, event_type, reason, observed_at, "
+            "run_id, detail_json) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                channel_id,
+                "accessible" if accessible else "inaccessible",
+                reason,
+                stamp,
+                run_id,
+                detail,
+            ),
+        )
+        return True
 
 
 def add_ref(db: Database, channel_id: int, channel_ref: str, seen_at: datetime) -> None:
@@ -121,13 +150,15 @@ def set_watermark(db: Database, channel_id: int, last_msg_id: int) -> None:
         )
 
 
-def mark_scraped(db: Database, channel_id: int, at: datetime) -> None:
+def mark_scraped(
+    db: Database, channel_id: int, at: datetime, *, run_id: str | None = None
+) -> None:
     stamp = to_utc_iso(at)
     with db.transaction() as conn:
+        set_accessible(db, channel_id, True, at, reason="collected", run_id=run_id)
         conn.execute(
-            "UPDATE channels SET last_scraped_at = ?, last_access_at = ?, accessible = 1 "
-            "WHERE channel_id = ?",
-            (stamp, stamp, channel_id),
+            "UPDATE channels SET last_scraped_at = ? WHERE channel_id = ?",
+            (stamp, channel_id),
         )
 
 

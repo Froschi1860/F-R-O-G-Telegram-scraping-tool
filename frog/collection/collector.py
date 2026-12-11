@@ -14,11 +14,15 @@ in v1.0; use ``force_full`` to fill older ranges later.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import mimetypes
+from pathlib import Path
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from typing import Any, Protocol
 
+from telethon import errors as tg_errors
 from telethon.errors import ChannelPrivateError, FloodWaitError
 
 from frog.collection.normalize import (
@@ -37,17 +41,39 @@ from frog.collection.timeutil import day_bounds_utc, ensure_utc, utc_now
 from frog.storage import channels as channel_store
 from frog.storage.database import Database
 from frog.storage.messages import (
-    DEFAULT_RECHECK_DAYS,
+    DEFAULT_RECHECK_HOURS,
     IngestStats,
     due_rechecks,
     known_message_ids,
     record_missing,
     record_observations,
 )
+from frog.collection.media import MEDIA_CATEGORIES
+from frog.storage.media import find_downloaded, pending_media, set_media_status
 from frog.storage.profiles import record_profiles
 from frog.storage.runs import finish_channel, start_channel
 
 TELEGRAM_IDS_PER_REQUEST = 100
+DEFAULT_MEDIA_CATEGORIES: tuple[str, ...] = (
+    "photo",
+    "video",
+    "video_note",
+    "gif",
+    "voice",
+    "audio",
+)
+
+# Errors meaning the channel (or its username) no longer exists for us.
+NOT_FOUND_ERRORS: tuple[type[BaseException], ...] = tuple(
+    error
+    for error in (
+        getattr(tg_errors, "ChannelInvalidError", None),
+        getattr(tg_errors, "UsernameNotOccupiedError", None),
+        getattr(tg_errors, "UsernameInvalidError", None),
+        getattr(tg_errors, "ChannelPublicGroupNaError", None),
+    )
+    if isinstance(error, type)
+)
 
 
 class MessageClient(Protocol):
@@ -57,6 +83,8 @@ class MessageClient(Protocol):
 
     async def get_messages(self, entity: Any, *args: Any, **kwargs: Any) -> Any: ...
 
+    async def download_media(self, message: Any, *args: Any, **kwargs: Any) -> Any: ...
+
 
 @dataclass(frozen=True)
 class CollectionConfig:
@@ -65,19 +93,30 @@ class CollectionConfig:
     end_date: date | None = None
     max_messages: int = 0
     force_full: bool = False
-    recheck_days: tuple[int, ...] = DEFAULT_RECHECK_DAYS
+    recheck_hours: tuple[float, ...] = DEFAULT_RECHECK_HOURS
     full_recheck: bool = False
     max_rechecks_per_channel: int = 5000
     date_bounds_timezone: str = "UTC"
     collect_profiles: bool = True
+    media_download: bool = False
+    media_categories: tuple[str, ...] = DEFAULT_MEDIA_CATEGORIES
+    media_max_mb: float = 20.0
+    media_dir: str | None = None
 
     def __post_init__(self) -> None:
         if not 1 <= self.batch_size <= TELEGRAM_IDS_PER_REQUEST:
             raise ValueError("batch_size must be between 1 and 100")
         if self.max_messages < 0 or self.max_rechecks_per_channel < 0:
             raise ValueError("limits must not be negative")
-        if any(day <= 0 for day in self.recheck_days):
-            raise ValueError("recheck_days must be positive")
+        if any(hour <= 0 for hour in self.recheck_hours):
+            raise ValueError("recheck_hours must be positive")
+        unknown = set(self.media_categories) - MEDIA_CATEGORIES
+        if unknown:
+            raise ValueError(f"unknown media categories: {sorted(unknown)}")
+        if self.media_max_mb <= 0:
+            raise ValueError("media_max_mb must be positive")
+        if self.media_download and not self.media_dir:
+            raise ValueError("media_download needs a media_dir")
         if self.start_date and self.end_date and self.start_date > self.end_date:
             raise ValueError("start_date must not be after end_date")
 
@@ -85,7 +124,8 @@ class CollectionConfig:
         data = asdict(self)
         data["start_date"] = self.start_date.isoformat() if self.start_date else None
         data["end_date"] = self.end_date.isoformat() if self.end_date else None
-        data["recheck_days"] = list(self.recheck_days)
+        data["recheck_hours"] = list(self.recheck_hours)
+        data["media_categories"] = list(self.media_categories)
         return data
 
     @classmethod
@@ -98,14 +138,26 @@ class CollectionConfig:
             end_date=None if force_full else cfg.get("offset_date"),
             max_messages=0 if force_full else int(cfg.get("total_count_limit", 0) or 0),
             force_full=force_full,
-            recheck_days=tuple(
-                int(day) for day in cfg.get("recheck_days", DEFAULT_RECHECK_DAYS)
-            ),
+            recheck_hours=_recheck_hours(cfg),
             full_recheck=bool(cfg.get("full_recheck", False)),
             max_rechecks_per_channel=int(cfg.get("max_rechecks_per_channel", 5000)),
             date_bounds_timezone=str(cfg.get("date_bounds_timezone", "UTC")),
             collect_profiles=bool(cfg.get("collect_profiles", True)),
+            media_download=bool(cfg.get("media_download", False)),
+            media_categories=tuple(
+                cfg.get("media_categories", DEFAULT_MEDIA_CATEGORIES)
+            ),
+            media_max_mb=float(cfg.get("media_max_mb", 20.0)),
+            media_dir=cfg.get("media_dir"),
         )
+
+
+def _recheck_hours(cfg: Mapping[str, Any]) -> tuple[float, ...]:
+    if "recheck_hours" in cfg:
+        return tuple(float(hour) for hour in cfg["recheck_hours"])
+    if "recheck_days" in cfg:  # settings of the first Baustein-1 draft
+        return tuple(float(day) * 24 for day in cfg["recheck_days"])
+    return DEFAULT_RECHECK_HOURS
 
 
 @dataclass
@@ -209,8 +261,28 @@ async def collect_channel(
                 result,
             )
     except ChannelPrivateError as exc:
-        channel_store.set_accessible(db, channel_id, False, clock())
+        channel_store.set_accessible(
+            db,
+            channel_id,
+            False,
+            clock(),
+            reason="private",
+            run_id=run_id,
+            detail=type(exc).__name__,
+        )
         _finish(db, run_row, result, "private", clock(), type(exc).__name__, str(exc))
+        raise
+    except NOT_FOUND_ERRORS as exc:
+        channel_store.set_accessible(
+            db,
+            channel_id,
+            False,
+            clock(),
+            reason="not_found",
+            run_id=run_id,
+            detail=type(exc).__name__,
+        )
+        _finish(db, run_row, result, "failed", clock(), type(exc).__name__, str(exc))
         raise
     except FloodWaitError as exc:
         _finish(
@@ -226,7 +298,7 @@ async def collect_channel(
         raise
 
     finished = clock()
-    channel_store.mark_scraped(db, channel_id, finished)
+    channel_store.mark_scraped(db, channel_id, finished, run_id=run_id)
     status = "aborted" if result.stop_reason == "aborted" else "completed"
     if status == "completed":
         result.watermark_after = max(watermark_before, result.watermark_after)
@@ -324,6 +396,7 @@ async def _fetch_new(
             _store_profiles(
                 db, profiles_from_messages(messages), run_id, scraped_at, result
             )
+        await _download_media(db, client, channel_id, messages, config, clock, result)
         for message in messages:
             observed.add(int(message.id))
             max_seen = max(max_seen, int(message.id))
@@ -357,7 +430,7 @@ async def _recheck(
             db,
             channel_id,
             now=clock(),
-            schedule_days=config.recheck_days,
+            schedule_hours=config.recheck_hours,
             limit=config.max_rechecks_per_channel + len(already_observed),
         )
     ids = [
@@ -396,10 +469,96 @@ async def _recheck(
             _store_profiles(
                 db, profiles_from_messages(found), run_id, observed_at, result
             )
+        await _download_media(db, client, channel_id, found, config, clock, result)
         if missing:
-            result.stats.deleted += record_missing(
-                db, channel_id, missing, run_id=run_id, observed_at=observed_at
+            result.stats.merge(
+                record_missing(
+                    db, channel_id, missing, run_id=run_id, observed_at=observed_at
+                )
             )
+
+
+async def _download_media(
+    db: Database,
+    client: MessageClient,
+    channel_id: int,
+    messages: Sequence[Any],
+    config: CollectionConfig,
+    clock: Callable[[], datetime],
+    result: ChannelCollectionResult,
+) -> None:
+    """Optional local copies of media files (opt-in, filtered by type and size).
+
+    Files are stored once per content (``<media_dir>/<sha[:2]>/<sha256><ext>``);
+    the same Telegram file in other messages or channels is not downloaded again.
+    """
+    if not config.media_download or config.media_dir is None:
+        return
+    root = Path(config.media_dir)
+    limit = int(config.media_max_mb * 1024 * 1024)
+    for message in messages:
+        if message is None:
+            continue
+        message_id = int(message.id)
+        media = pending_media(db, channel_id, message_id)
+        if media is None:
+            continue
+        if media.category not in config.media_categories:
+            set_media_status(db, channel_id, message_id, "skipped_type")
+            continue
+        if media.size_bytes is not None and media.size_bytes > limit:
+            set_media_status(db, channel_id, message_id, "skipped_size")
+            continue
+        known = find_downloaded(db, media.tg_file_kind, media.tg_file_id)
+        if known is not None:
+            set_media_status(
+                db,
+                channel_id,
+                message_id,
+                "downloaded",
+                at=clock(),
+                sha256=known[0],
+                local_path=known[1],
+            )
+            continue
+        try:
+            data = await client.download_media(message, file=bytes)
+        except FloodWaitError:
+            raise
+        except Exception as exc:  # network, file reference expired, ...
+            set_media_status(
+                db,
+                channel_id,
+                message_id,
+                "failed",
+                error=f"{type(exc).__name__}: {exc}",
+            )
+            continue
+        if not isinstance(data, (bytes, bytearray)) or not data:
+            set_media_status(db, channel_id, message_id, "unavailable")
+            continue
+        if len(data) > limit:
+            set_media_status(db, channel_id, message_id, "skipped_size")
+            continue
+        digest = hashlib.sha256(data).hexdigest()
+        extension = mimetypes.guess_extension(media.mime_type or "") or ".bin"
+        relative = Path(digest[:2]) / f"{digest}{extension}"
+        target = root / relative
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temporary = target.with_suffix(target.suffix + ".part")
+            temporary.write_bytes(bytes(data))
+            temporary.replace(target)
+        set_media_status(
+            db,
+            channel_id,
+            message_id,
+            "downloaded",
+            at=clock(),
+            sha256=digest,
+            local_path=relative.as_posix(),
+        )
+        result.stats.media_downloaded += 1
 
 
 def _store_profiles(

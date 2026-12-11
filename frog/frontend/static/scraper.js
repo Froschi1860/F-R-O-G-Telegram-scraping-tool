@@ -166,3 +166,47 @@ activateBtn("reset-scraper-queue", handleResetScraperQueue, "Delete remaining jo
 activateBtn("add-ref-btn", handleAddToRefBtnClick, "Add")
 document.getElementById("channel-ref-files").addEventListener("change", handleRefFileUpload)
 updateRefList()
+
+// Monitoring --------------------------------------------------------------
+
+const showMonitorStatus = status => {
+  const field = document.getElementById("monitor-status")
+  if (!status.active) {
+    return field.innerHTML = status.cycles
+      ? `Monitoring stopped after ${status.cycles} cycle(s).`
+      : "Monitoring is not active."
+  }
+  const next = status.next_run_utc
+    ? `next cycle at ${new Date(status.next_run_utc).toLocaleString()}`
+    : "cycle running"
+  field.innerHTML = `Monitoring ${status.channels} channel(s) every ${status.interval_minutes} min: ` +
+    `${status.cycles} cycle(s) started, ${next}.` +
+    (status.message ? ` Last note: ${status.message}` : "")
+}
+
+const refreshMonitorStatus = async () => {
+  const res = await apiGet("/scraper/monitor")
+  if (res.status === 200) showMonitorStatus(res)
+}
+
+const handleStartMonitor = async e => {
+  const field = document.getElementById("monitor-status")
+  if (scrapeMultiRefs.length === 0) return field.innerHTML = "Enter references in the list above first."
+  const interval = Number(document.getElementById("monitor-interval").value)
+  if (!(interval > 0)) return field.innerHTML = "Interval must be a positive number of minutes."
+  deactivateBtn("btn-start-monitor", "Starting...")
+  const res = await apiPost("/scraper/monitor", { refs: scrapeMultiRefs, interval_minutes: interval })
+  activateBtn("btn-start-monitor", handleStartMonitor, "Start monitoring")
+  if (res.status === 201) return showMonitorStatus(res)
+  field.innerHTML = res.message || "Unknown error."
+}
+
+const handleStopMonitor = async e => {
+  const res = await apiDelete("/scraper/monitor", {})
+  if (res.status === 200) showMonitorStatus(res)
+}
+
+activateBtn("btn-start-monitor", handleStartMonitor, "Start monitoring")
+activateBtn("btn-stop-monitor", handleStopMonitor, "Stop monitoring")
+refreshMonitorStatus()
+setInterval(refreshMonitorStatus, 30000)

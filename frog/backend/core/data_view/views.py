@@ -23,8 +23,13 @@ from frog.backend.core.io_util.export import (
 from frog.backend.core.paths import output_dir
 from frog.backend.core.globals import scrape_handler
 from frog.backend.core.db import PSEUDONYMIZATION_KEY_PATH, sqlite_db
-from frog.storage.dataset_export import export_dataset
-from frog.storage.privacy import EXPLANATION, ExportPrivacy, ExportPrivacyError
+from frog.storage.dataset_export import ExportOptionsError, export_dataset
+from frog.storage.privacy import (
+    DELETION_EXPLANATION,
+    EXPLANATION,
+    ExportPrivacy,
+    ExportPrivacyError,
+)
 from . import data_view_route
 from .util import evaluate_string_as_bool
 import traceback
@@ -51,6 +56,7 @@ def data_view_route_root(scrape_handler=scrape_handler):
         "data-view.html",
         active_scrapers=scrape_handler.any_active_scraper(),
         privacy_sections=EXPLANATION,
+        deletion_sections=DELETION_EXPLANATION,
     )
 
 
@@ -290,8 +296,22 @@ def data_view_route_export_dataset():
         privacy = export_privacy_from(body.get("pseudonymize"), body.get("key_mode"))
     except ExportPrivacyError as e:
         return make_response({"message": str(e)}, 400)
+    include_reconstructions = body.get("include_reconstructions", False)
+    redact_deleted = body.get("redact_deleted", False)
+    if not isinstance(include_reconstructions, bool) or not isinstance(
+        redact_deleted, bool
+    ):
+        return make_response({"message": "Deletion options must be booleans."}, 400)
     try:
-        report = export_dataset(sqlite_db, output_dir, privacy)
+        report = export_dataset(
+            sqlite_db,
+            output_dir,
+            privacy,
+            include_reconstructions=include_reconstructions,
+            redact_deleted=redact_deleted,
+        )
+    except ExportOptionsError as e:
+        return make_response({"message": str(e)}, 400)
     except FileNotFoundError:
         write_error_log("DirectoryNotFound", "Output directory does not exist.")
         return make_response({"message": "Output directory does not exist."}, 409)

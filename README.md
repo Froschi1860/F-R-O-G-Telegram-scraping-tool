@@ -39,6 +39,7 @@
 7. Original Telegram identifiers are stored; pseudonymisation of user IDs is an export option (project key or one-time key) with a detailed explanation in the Data View
 8. Research dataset export: all tables as CSV with manifest and README
 9. Account and channel variables (bot, premium, verified, scam/fake, deleted, restricted, language, online status, member counts, …) from the profiles Telegram sends with every message batch, versioned over time and without extra API requests
+10. Ephemerality: monitoring mode (GUI and `python -m frog monitor` for servers), re-checks after hours, ID-gap completeness and collection-lag report, reconstruction of deleted messages from forwarded copies (opt-in export), self-destruct timers separated from deletions, channel accessibility history, media metadata always and optional media download
 
 #### Ideas for future
 1. Add customization options for outputs (placeholders in .csv files, timezones for message timestamps)

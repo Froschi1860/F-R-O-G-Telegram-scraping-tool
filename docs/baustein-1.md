@@ -354,6 +354,105 @@ In R: `DBI::dbConnect(RSQLite::SQLite(), "frog.sqlite3")`. In Python:
 
 ---
 
+## 7b. Baustein 1b: Ephemeralität
+
+Telegram-Nachrichten werden häufig, früh und nicht zufällig gelöscht. Das
+verzerrt Inhalts- und Netzwerkanalysen (Buehling 2023, *Communication Methods
+and Measures*, doi:10.1080/19312458.2023.2183188). Baustein 1b ergänzt dafür
+sechs Werkzeuge.
+
+### 1. Monitoring und Nachprüfungen in Stunden
+
+* **Nachprüfungen** standardmäßig nach 1, 6, 24, 168 (7 Tage) und 720 Stunden
+  (30 Tage). Einstellbar in der Oberfläche unter *Scraper → Measurement
+  settings*. Jede Nachprüfung speichert Engagement und erkennt Edits und
+  Löschungen.
+* **Monitoring in der Oberfläche** (*Scraper → Monitoring*): Der Job für die
+  Kanalliste läuft alle N Minuten, solange FROG geöffnet ist. Jede Runde ist
+  ein eigener Provenienz-Run mit `mode = "monitor"`.
+* **Monitoring ohne Oberfläche** (Server, über Tage oder Wochen):
+
+  ```bash
+  export FROG_API_ID=12345 FROG_API_HASH=abc...
+  python -m frog monitor --db data/frog.sqlite3 --session data/frog \
+      --channels channels.txt --interval 30
+  ```
+
+  Beim ersten Start fragt Telethon im Terminal nach Telefonnummer,
+  Login-Code und, falls gesetzt, dem 2FA-Passwort. Danach wird die
+  Session-Datei wiederverwendet. Weitere Befehle: `python -m frog export`,
+  `quality`, `methods` und `import-legacy` (Hilfe mit `--help`).
+
+### 2. Vollständigkeit über ID-Lücken
+
+Nachrichten-IDs von Kanälen und Supergruppen sind fortlaufend. Die View
+`v_id_gaps` und der Export `id_gaps.csv` zeigen ID-Bereiche, die FROG nie
+gesehen hat. Diese Nachrichten wurden vor der Erhebung gelöscht oder noch
+nicht erhoben.
+
+`quality_channels.csv` enthält pro Kanal:
+* ID-Abdeckung und Zahl der nie gesehenen IDs
+* Löschungen und Abläufe nach der Beobachtung, getrennt nach Text, Medien
+  und Forwards
+* Erhebungsverzögerung (Median und 90. Perzentil der Stunden zwischen
+  Veröffentlichung und erstem Abruf)
+* rekonstruierbare Nachrichten
+
+Der automatisch erzeugte Methodentext enthält diese Kennzahlen ebenfalls.
+
+### 3. Rekonstruktion („digital zombies“)
+
+Weitergeleitete Kopien behalten Ursprungskanal und Original-ID und
+überleben die Löschung des Originals. `v_reconstructable_messages` findet
+in den erhobenen Kanälen Kopien von Nachrichten, die nie gesehen oder später
+gelöscht wurden. Exportiert werden sie **nur auf Wunsch** als eigene Datei
+`reconstructed_messages.csv`, getrennt von den beobachteten Nachrichten.
+
+Ethische Abwägung: Die Autor:innen haben diese Nachrichten gelöscht.
+Art. 17 Abs. 3 lit. d DSGVO erlaubt Ausnahmen vom Recht auf Löschung für
+die Forschung nur, soweit die Löschung das Forschungsziel ernsthaft
+beeinträchtigen würde. Die Entscheidung bitte pro Projekt dokumentieren.
+
+Die Gegen-Option **„Redact content of messages deleted or expired after
+collection“** entfernt Text, Roh-JSON und Dateinamen verschwundener
+Nachrichten. Die Tatsache der Löschung bleibt dabei analysierbar. Beide
+Optionen schließen sich aus.
+
+### 4. Selbstlöschende Nachrichten
+
+Nachrichten mit Ablauf-Timer (`ttl_period`) werden nach Ablauf als
+`expired` erfasst (`disappearance_cause = 'ttl_expired'`), nicht als
+`deleted`. So wird absichtliches Löschen nicht überschätzt.
+
+### 5. Kanal-Ereignisse
+
+`channel_events` protokolliert, wann ein Kanal unzugänglich wurde (Grund
+`private` oder `not_found`) und wann er wieder erreichbar war.
+
+### 6. Medien
+
+* **Immer** (ohne Download): In `message_media` stehen Typ, MIME-Typ,
+  Größe, Dauer, Abmessungen, Dateiname und Telegrams Datei-ID. Die Datei-ID
+  bleibt bei Weiterleitungen gleich, sodass sich dieselbe Datei über Kanäle
+  hinweg verfolgen lässt.
+* **Optional**: Download nach Typ und Maximalgröße, jede Datei nur einmal,
+  abgelegt als `AppData/media/<sha256>`. Die Oberfläche fragt vor dem
+  Einschalten ausdrücklich nach.
+* **Rechtlicher Hinweis:** In extremistischen Kanälen können strafbare
+  Inhalte vorkommen. Speicherung und Rechtsgrundlage vorher mit der
+  Institution klären und möglichst enge Filter setzen.
+
+### Neue Tabellen und Spalten (Migration 4)
+
+`messages.ttl_period`, `messages.disappearance_cause`,
+`message_events.event_type = 'expired'`, `channel_events`, `message_media`,
+die Views `v_id_gaps` und `v_reconstructable_messages` sowie die Zähler
+`expired_messages` und `media_downloaded` in `scrape_run_channels`.
+Bestehende Datenbanken werden beim Start automatisch und ohne Datenverlust
+aktualisiert (getestet).
+
+---
+
 ## 8. Umsetzung auf GitHub
 
 ### Variante A: Patch übernehmen (empfohlen)
@@ -366,10 +465,11 @@ git am /pfad/zu/0001-baustein-1-storage.patch      # Datenmodell, UTC, Provenien
 git am /pfad/zu/0002-export-pseudonymisation.patch # Rohdaten speichern, Export-Option
 git am /pfad/zu/0003-peer-profiles.patch            # Account-/Kanal-Variablen
 git am /pfad/zu/0004-build-tzdata-provenance.patch # .exe-Build: tzdata, Commit, .gitignore
+git am /pfad/zu/0005-ephemerality.patch            # Baustein 1b: Ephemeralität
 git rebase --exec "git commit --amend --reset-author --no-edit" main   # eigener Name als Autor:in
 ```
 
-Wer 0001–0003 bereits übernommen hat, wendet nur noch 0004 an.
+Wer 0001–0004 bereits übernommen hat, wendet nur noch 0005 an.
 
 ### Variante B: Dateien kopieren
 
@@ -449,7 +549,7 @@ und 3.13 sowie den Flask-Smoke-Test. Erst mergen, wenn alles grün ist.
   2FA-Login, Projektschlüssel ebenfalls im Schlüsselbund.
 * Gezielte Profilabfrage (`GetFullUser`/`GetFullChannel`) für Bio, Abonnentenzahl
   und verknüpfte Gruppe als Zeitreihe; optional mit Rate-Limit.
-* CLI und Docker für Monitoring-Läufe (zeitgesteuerte Re-Checks ohne GUI).
+* Docker-Image für den Monitoring-Befehl; Kommentar-Scraping aus Diskussionsgruppen.
 * Paginierte Data View; Exporte nach Parquet/JSONL inkl. Snapshot- und
   Event-Tabellen; konfigurierbare Export-Zeitzone in der Oberfläche.
 * Löschfristen, DMP-Vorlage.

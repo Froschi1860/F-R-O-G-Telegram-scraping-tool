@@ -9,20 +9,23 @@ Operationalisations (see ``docs/baustein-1.md``):
   ``edited`` event.
 * **Deletion**: a previously stored message is no longer returned when its ID
   is requested explicitly while the channel itself is accessible. Recorded as
-  ``deleted`` with the interval ``(previous_seen_at, observed_at]``.
+  ``deleted`` with the interval ``(previous_seen_at, observed_at]``. If the
+  message carried a self-destruct timer (``ttl_period``) that has run out, the
+  disappearance is recorded as ``expired`` instead.
 * **Moderation change**: ``restriction_reason``, ``factcheck`` or
   ``noforwards`` changed (platform intervention, not an author edit).
 """
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, fields
 from datetime import datetime, timedelta
 
 from frog.collection.normalize import NormalizedMessage, canonical_json
-from frog.collection.timeutil import to_utc_iso
+from frog.collection.timeutil import parse_iso, to_utc_iso
 from frog.storage.database import Database
 
 TIMING_EXACT = "exact"
@@ -33,7 +36,8 @@ SOURCE_REFETCH = "refetch"
 SOURCE_RECHECK = "recheck"
 SOURCE_LEGACY = "legacy_import"
 
-DEFAULT_RECHECK_DAYS: tuple[int, ...] = (1, 7, 30)
+# Re-check thresholds in hours after publication: 1 h, 6 h, 1 day, 7 days, 30 days.
+DEFAULT_RECHECK_HOURS: tuple[float, ...] = (1, 6, 24, 168, 720)
 
 
 @dataclass
@@ -45,6 +49,8 @@ class IngestStats:
     reappeared: int = 0
     moderation_changes: int = 0
     deleted: int = 0
+    expired: int = 0
+    media_downloaded: int = 0
     profiles_new: int = 0
     profiles_changed: int = 0
 
@@ -175,6 +181,51 @@ def _replace_structures(
         "VALUES (?, ?, ?, ?, ?)",
         [(*key, tag.position, tag.kind, tag.tag) for tag in message.hashtags],
     )
+    _upsert_media(conn, channel_id, message)
+
+
+def _upsert_media(
+    conn: sqlite3.Connection, channel_id: int, message: NormalizedMessage
+) -> None:
+    """Store media metadata; keep download results while the file stays the same."""
+    key = (channel_id, message.message_id)
+    media = message.media
+    if media is None:
+        conn.execute(
+            "DELETE FROM message_media WHERE channel_id = ? AND message_id = ?", key
+        )
+        return
+    conn.execute(
+        "INSERT INTO message_media (channel_id, message_id, category, tg_file_kind, "
+        "tg_file_id, mime_type, size_bytes, duration_s, width, height, file_name) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT (channel_id, message_id) DO UPDATE SET "
+        "category = excluded.category, mime_type = excluded.mime_type, "
+        "size_bytes = excluded.size_bytes, duration_s = excluded.duration_s, "
+        "width = excluded.width, height = excluded.height, file_name = excluded.file_name, "
+        "download_status = CASE WHEN message_media.tg_file_id = excluded.tg_file_id "
+        "  AND message_media.tg_file_kind = excluded.tg_file_kind "
+        "  THEN message_media.download_status ELSE 'not_requested' END, "
+        "sha256 = CASE WHEN message_media.tg_file_id = excluded.tg_file_id "
+        "  THEN message_media.sha256 END, "
+        "local_path = CASE WHEN message_media.tg_file_id = excluded.tg_file_id "
+        "  THEN message_media.local_path END, "
+        "downloaded_at = CASE WHEN message_media.tg_file_id = excluded.tg_file_id "
+        "  THEN message_media.downloaded_at END, "
+        "tg_file_kind = excluded.tg_file_kind, tg_file_id = excluded.tg_file_id",
+        (
+            *key,
+            media.category,
+            media.tg_file_kind,
+            media.tg_file_id,
+            media.mime_type,
+            media.size_bytes,
+            media.duration_s,
+            media.width,
+            media.height,
+            media.file_name,
+        ),
+    )
 
 
 def _insert_event(
@@ -267,8 +318,8 @@ def record_observations(
                 conn.execute(
                     f"INSERT INTO messages (channel_id, message_id, date_utc, first_seen_at, "
                     f"first_seen_run_id, last_seen_at, current_version, replies_channel_id, "
-                    f"moderation_json, {columns}) "
-                    f"VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, {placeholders})",
+                    f"moderation_json, ttl_period, {columns}) "
+                    f"VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, {placeholders})",
                     (
                         channel_id,
                         message.message_id,
@@ -278,6 +329,7 @@ def record_observations(
                         observed,
                         message.replies_channel_id,
                         message.moderation_json,
+                        message.ttl_period,
                         *_content_values(message),
                     ),
                 )
@@ -319,7 +371,8 @@ def _update_existing(
     key = (channel_id, message.message_id)
     if row["deleted_detected_at"] is not None:
         conn.execute(
-            "UPDATE messages SET deleted_detected_at = NULL, deleted_run_id = NULL "
+            "UPDATE messages SET deleted_detected_at = NULL, deleted_run_id = NULL, "
+            "disappearance_cause = NULL "
             "WHERE channel_id = ? AND message_id = ?",
             key,
         )
@@ -386,9 +439,28 @@ def _update_existing(
 
     conn.execute(
         "UPDATE messages SET last_seen_at = MAX(last_seen_at, ?), replies_channel_id = "
-        "COALESCE(?, replies_channel_id) WHERE channel_id = ? AND message_id = ?",
-        (observed, message.replies_channel_id, *key),
+        "COALESCE(?, replies_channel_id), ttl_period = COALESCE(?, ttl_period) "
+        "WHERE channel_id = ? AND message_id = ?",
+        (observed, message.replies_channel_id, message.ttl_period, *key),
     )
+
+
+def _ttl_period(
+    conn: sqlite3.Connection, channel_id: int, message_id: int
+) -> int | None:
+    """Self-destruct timer of the current version (column, else raw JSON)."""
+    row = conn.execute(
+        "SELECT m.ttl_period, v.raw_json FROM messages AS m JOIN message_versions AS v "
+        "ON v.channel_id = m.channel_id AND v.message_id = m.message_id "
+        "AND v.version = m.current_version WHERE m.channel_id = ? AND m.message_id = ?",
+        (channel_id, message_id),
+    ).fetchone()
+    if row is None:
+        return None
+    if row["ttl_period"] is not None:
+        return int(row["ttl_period"])
+    value = json.loads(row["raw_json"]).get("ttl_period")
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def record_missing(
@@ -398,35 +470,55 @@ def record_missing(
     *,
     run_id: str | None,
     observed_at: datetime,
-) -> int:
-    """Mark stored messages that were requested by ID but not returned as deleted."""
+) -> IngestStats:
+    """Mark stored messages that were requested by ID but not returned.
+
+    Messages whose self-destruct timer has run out count as ``expired``,
+    all others as ``deleted``.
+    """
     observed = to_utc_iso(observed_at)
-    marked = 0
+    stats = IngestStats()
     with db.transaction() as conn:
         for message_id in message_ids:
             row = conn.execute(
-                "SELECT last_seen_at FROM messages WHERE channel_id = ? AND message_id = ? "
-                "AND deleted_detected_at IS NULL",
+                "SELECT last_seen_at, date_utc FROM messages WHERE channel_id = ? "
+                "AND message_id = ? AND deleted_detected_at IS NULL",
                 (channel_id, message_id),
             ).fetchone()
             if row is None:
                 continue
+            ttl = _ttl_period(conn, channel_id, message_id)
+            expired = ttl is not None and (
+                parse_iso(row["date_utc"]) + timedelta(seconds=ttl) <= observed_at
+            )
             conn.execute(
-                "UPDATE messages SET deleted_detected_at = ?, deleted_run_id = ? "
+                "UPDATE messages SET deleted_detected_at = ?, deleted_run_id = ?, "
+                "disappearance_cause = ?, ttl_period = COALESCE(ttl_period, ?) "
                 "WHERE channel_id = ? AND message_id = ?",
-                (observed, run_id, channel_id, message_id),
+                (
+                    observed,
+                    run_id,
+                    "ttl_expired" if expired else "deleted",
+                    ttl,
+                    channel_id,
+                    message_id,
+                ),
             )
             _insert_event(
                 conn,
                 channel_id,
                 message_id,
-                "deleted",
+                "expired" if expired else "deleted",
                 observed,
                 run_id,
                 previous_seen_at=row["last_seen_at"],
+                detail={"ttl_period": ttl} if ttl is not None else None,
             )
-            marked += 1
-    return marked
+            if expired:
+                stats.expired += 1
+            else:
+                stats.deleted += 1
+    return stats
 
 
 def due_rechecks(
@@ -434,20 +526,22 @@ def due_rechecks(
     channel_id: int,
     *,
     now: datetime,
-    schedule_days: Sequence[int] = DEFAULT_RECHECK_DAYS,
+    schedule_hours: Sequence[float] = DEFAULT_RECHECK_HOURS,
     limit: int | None = None,
 ) -> list[int]:
     """IDs of messages that passed a re-check threshold without a snapshot after it.
 
-    A message is due for threshold *d* if it is at least *d* days old and no
-    stored snapshot was taken at an age of *d* days or more. Most recent
+    A message is due for threshold *h* if it is at least *h* hours old and no
+    stored snapshot was taken at an age of *h* hours or more. Most recent
     messages first, so short thresholds are not starved by a backlog.
     """
-    days = sorted({int(day) for day in schedule_days if int(day) > 0})
-    if not days:
+    hours = sorted({float(hour) for hour in schedule_hours if float(hour) > 0})
+    if not hours:
         return []
     # Cut-offs are computed in Python so they share the exact storage format.
-    cutoffs = [(day * 86400, to_utc_iso(now - timedelta(days=day))) for day in days]
+    cutoffs = [
+        (int(hour * 3600), to_utc_iso(now - timedelta(hours=hour))) for hour in hours
+    ]
     schedule = " UNION ALL ".join("SELECT ? AS threshold, ? AS cutoff" for _ in cutoffs)
     sql = (
         f"WITH schedule AS ({schedule}) "

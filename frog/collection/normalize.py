@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from frog.collection.media import MediaInfo, media_info
 from frog.collection.telegram_links import parse_url
 from frog.collection.timeutil import coerce_utc_iso, ensure_utc, parse_iso
 
@@ -161,6 +162,8 @@ class NormalizedMessage:
     hashtags: tuple[Hashtag, ...]
     raw_format: str
     raw_json: str
+    ttl_period: int | None = None
+    media: MediaInfo | None = None
 
     @property
     def date(self) -> datetime:
@@ -581,4 +584,6 @@ def normalize_message(raw: Mapping[str, Any], *, raw_format: str) -> NormalizedM
         hashtags=hashtags,
         raw_format=raw_format,
         raw_json=canonical_json(data),
+        ttl_period=_int_or_none(data.get("ttl_period")),
+        media=media_info(data),
     )

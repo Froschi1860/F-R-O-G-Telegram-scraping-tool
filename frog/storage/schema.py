@@ -444,8 +444,121 @@ ALTER TABLE scrape_run_channels ADD COLUMN profiles_new INTEGER NOT NULL DEFAULT
 ALTER TABLE scrape_run_channels ADD COLUMN profiles_changed INTEGER NOT NULL DEFAULT 0;
 """
 
+
+_EPHEMERALITY = """
+-- Self-destructing messages: disappearance after ttl_period is 'expired'.
+ALTER TABLE messages ADD COLUMN ttl_period INTEGER;
+ALTER TABLE messages ADD COLUMN disappearance_cause TEXT
+    CHECK (disappearance_cause IN ('deleted', 'ttl_expired'));
+
+-- SQLite cannot alter CHECK constraints: rebuild message_events with 'expired'.
+CREATE TABLE message_events_v4 (
+    event_id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    channel_id       INTEGER NOT NULL,
+    message_id       INTEGER NOT NULL,
+    event_type       TEXT NOT NULL
+        CHECK (event_type IN ('edited', 'deleted', 'expired', 'reappeared',
+                              'moderation_changed')),
+    observed_at      TEXT NOT NULL,
+    previous_seen_at TEXT,
+    run_id           TEXT REFERENCES scrape_runs (run_id) ON DELETE SET NULL,
+    detail_json      TEXT,
+    FOREIGN KEY (channel_id, message_id)
+        REFERENCES messages (channel_id, message_id) ON DELETE CASCADE
+);
+INSERT INTO message_events_v4
+    SELECT event_id, channel_id, message_id, event_type, observed_at,
+           previous_seen_at, run_id, detail_json
+    FROM message_events;
+DROP TABLE message_events;
+ALTER TABLE message_events_v4 RENAME TO message_events;
+CREATE INDEX idx_events_message ON message_events (channel_id, message_id, observed_at);
+CREATE INDEX idx_events_type ON message_events (event_type, observed_at);
+UPDATE messages SET disappearance_cause = 'deleted' WHERE deleted_detected_at IS NOT NULL;
+
+ALTER TABLE scrape_run_channels ADD COLUMN expired_messages INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE scrape_run_channels ADD COLUMN media_downloaded INTEGER NOT NULL DEFAULT 0;
+
+-- Channel-level history: a channel vanishing is an event, not just a flag.
+CREATE TABLE channel_events (
+    event_id    INTEGER PRIMARY KEY AUTOINCREMENT,
+    channel_id  INTEGER NOT NULL REFERENCES channels (channel_id) ON DELETE CASCADE,
+    event_type  TEXT NOT NULL CHECK (event_type IN ('inaccessible', 'accessible')),
+    reason      TEXT,
+    observed_at TEXT NOT NULL,
+    run_id      TEXT REFERENCES scrape_runs (run_id) ON DELETE SET NULL,
+    detail_json TEXT
+);
+CREATE INDEX idx_channel_events ON channel_events (channel_id, observed_at);
+
+-- Media metadata (always) and optional local copies.
+CREATE TABLE message_media (
+    channel_id      INTEGER NOT NULL,
+    message_id      INTEGER NOT NULL,
+    category        TEXT NOT NULL,
+    tg_file_kind    TEXT NOT NULL CHECK (tg_file_kind IN ('photo', 'document')),
+    tg_file_id      INTEGER NOT NULL,
+    mime_type       TEXT,
+    size_bytes      INTEGER,
+    duration_s      REAL,
+    width           INTEGER,
+    height          INTEGER,
+    file_name       TEXT,
+    download_status TEXT NOT NULL DEFAULT 'not_requested'
+        CHECK (download_status IN ('not_requested', 'downloaded', 'skipped_type',
+                                   'skipped_size', 'failed', 'unavailable')),
+    sha256          TEXT,
+    local_path      TEXT,
+    downloaded_at   TEXT,
+    error           TEXT,
+    PRIMARY KEY (channel_id, message_id),
+    FOREIGN KEY (channel_id, message_id)
+        REFERENCES messages (channel_id, message_id) ON DELETE CASCADE
+);
+CREATE INDEX idx_media_file ON message_media (tg_file_kind, tg_file_id);
+CREATE INDEX idx_media_sha ON message_media (sha256);
+
+-- IDs never observed between two observed messages of a channel
+-- (deleted before collection, or not collected yet).
+CREATE VIEW v_id_gaps AS
+SELECT channel_id,
+       prev_id + 1           AS gap_start,
+       message_id - 1        AS gap_end,
+       message_id - prev_id - 1 AS missing_ids
+FROM (
+    SELECT channel_id, message_id,
+           LAG(message_id) OVER (PARTITION BY channel_id ORDER BY message_id) AS prev_id
+    FROM messages
+)
+WHERE prev_id IS NOT NULL AND message_id - prev_id > 1;
+
+-- "Digital zombies": forwarded copies of messages of collected channels that
+-- were never observed or have disappeared in the original channel.
+CREATE VIEW v_reconstructable_messages AS
+SELECT f.from_peer_id         AS channel_id,
+       f.orig_post_id         AS message_id,
+       f.orig_date_utc        AS date_utc,
+       CASE WHEN o.message_id IS NULL THEN 'never_observed'
+            WHEN o.disappearance_cause = 'ttl_expired' THEN 'expired'
+            ELSE 'deleted' END AS original_status,
+       f.channel_id           AS copy_channel_id,
+       f.message_id           AS copy_message_id,
+       c.first_seen_at        AS copy_first_seen_at,
+       c.deleted_detected_at  AS copy_deleted_detected_at,
+       c.text                 AS text,
+       c.media_type           AS media_type
+FROM message_forwards AS f
+JOIN messages AS c ON c.channel_id = f.channel_id AND c.message_id = f.message_id
+JOIN channels AS ch ON ch.channel_id = f.from_peer_id
+LEFT JOIN messages AS o ON o.channel_id = f.from_peer_id AND o.message_id = f.orig_post_id
+WHERE f.from_peer_type = 'channel'
+  AND f.orig_post_id IS NOT NULL
+  AND (o.message_id IS NULL OR o.deleted_detected_at IS NOT NULL);
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline", _BASELINE),
     Migration(2, "fulltext_fts5", _FULLTEXT),
     Migration(3, "peer_profiles", _PROFILES),
+    Migration(4, "ephemerality", _EPHEMERALITY),
 )
