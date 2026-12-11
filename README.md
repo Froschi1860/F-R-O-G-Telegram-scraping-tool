@@ -10,19 +10,31 @@ management and pseudonymised sharing.
 **The full user manual is in [docs/MANUAL.md](docs/MANUAL.md).**
 
 ## Table of contents
-1. [Features](#features)
-2. [Getting started](#getting-started)
-3. [Documentation](#documentation)
-4. [Background](#background)
-5. [Running from source and building](#running-from-source-and-building)
-6. [Cite as](#cite-as)
-7. [Credits](#credits)
+1. [Publications](#publications)
+2. [Features](#features)
+3. [Getting started](#getting-started)
+4. [Documentation](#documentation)
+5. [Background](#background)
+6. [Running from source and building](#running-from-source-and-building)
+7. [Cite as](#cite-as)
+8. [Credits](#credits)
 
-### Software presentation and software review of F-R-O-G in Mobile Media & Communication
-- https://doi.org/10.1177/20501579241244973
+## Publications
 
-### Studies that used FROG (if you want your paper added here, send an e-mail to florian.primig@ifkw.lmu.de)
-- Primig, F. (2024). Thinking different as an act of resistance: Reconceptualizing the German protests in the COVID-19 pandemic as an emergent counter-knowledge order. Discourse & Society, 1–18. https://doi.org/10.1177/09579265241231593
+### About F-R-O-G
+- Primig, F., & Fröschl, F. (2024). Introducing the FROG tool for gathering Telegram data. *Mobile Media & Communication, 12*(2), 449–453. https://doi.org/10.1177/20501579241244973
+- Primig, F., & Fröschl, F. (2024, March 13–15). *Introducing the FROG tool for gathering Telegram data* [Software demonstration]. 69th Annual Conference of the German Communication Association (DGPuK), Erfurt, Germany.
+
+### Studies that used F-R-O-G
+- Primig, F. (2024). Thinking different as an act of resistance: Reconceptualizing the German protests in the COVID-19 pandemic as an emergent counter-knowledge order. *Discourse & Society, 35*(4), 481–498. https://doi.org/10.1177/09579265241231593 (early version of F-R-O-G)
+- Stede, M., & Memminger, R. (2025). AfD-CCC: Analyzing the climate change discourse of a German right-wing political party. In *Proceedings of the Fourth Workshop on NLP for Positive Impact (NLP4PI)* (pp. 163–174). Association for Computational Linguistics. https://doi.org/10.18653/v1/2025.nlp4pi-1.14 (Telegram posts of AfD channels, 2019–2025)
+
+### Publications citing F-R-O-G
+- Pustet, M., Steffen, E., Mihaljević, H., Stanjek, G., & Illies, Y. (2025). *Civil society in the loop: Feedback-driven adaptation of (L)LM-assisted classification in an open-source Telegram monitoring tool* [Preprint]. arXiv. https://arxiv.org/abs/2507.06734
+- Peters, Y., Shah, K., Wang, Y., Gruber, J. B., & Weller, K. (2026). Datcha—Introducing a tool to track data changes and measure (in)consistency in mobile platform data. *Mobile Media & Communication, 14*(3), 597–603. https://doi.org/10.1177/20501579261452767
+- Steffen, E., & Mihaljević, H. (2026). Ctrl-F-Resist. Practices, challenges, and technical needs of civil society organizations monitoring the far-right online. *Proceedings of the ACM on Human-Computer Interaction, 10*(6), Article CSCW068. https://doi.org/10.1145/3816916
+
+Have you used F-R-O-G in a publication, thesis or report? Send an e-mail to florian.primig@ifkw.lmu.de or open an issue, and we will add it here.
 
 ## Features
 
