@@ -1,0 +1,83 @@
+<div id="job-banner" class="job-banner{% if active_scrapers %} is-running{% endif %}"{% if not active_scrapers %} hidden{% endif %}>
+  <svg class="frog-scene" viewBox="0 0 800 150" preserveAspectRatio="xMidYMid meet" role="img"
+    aria-label="Animated frog catching paper-plane flies while the scraper runs">
+
+    <!-- pond and lily pad -->
+    <ellipse cx="400" cy="146" rx="420" ry="10" fill="#bfe58c" />
+    <path d="M60 136 a85 12 0 1 0 170 0 a85 12 0 1 0 -170 0 Z" fill="#6aa84f" />
+    <path d="M145 136 l22 -7" stroke="#bfe58c" stroke-width="4" stroke-linecap="round" />
+
+    <!-- escaping fly (passes overhead) -->
+    <g class="fly-escape">
+      <!-- generic paper dart (side view) with fly wings -->
+      <g class="fly-wings">
+        <ellipse cx="0" cy="-10" rx="5" ry="9" transform="rotate(-25)" fill="#cfe3f7" fill-opacity="0.75" stroke="#7f8a94" stroke-width="0.8" />
+        <ellipse cx="6" cy="-9" rx="5" ry="8" transform="rotate(20 6 -9)" fill="#cfe3f7" fill-opacity="0.75" stroke="#7f8a94" stroke-width="0.8" />
+      </g>
+      <polygon points="-15,0 13,-9 6,2" fill="#ffffff" stroke="#55606b" stroke-width="1.4"
+        stroke-linejoin="round" />
+      <polygon points="-15,0 6,2 11,8" fill="#d9dee3" stroke="#55606b" stroke-width="1.4"
+        stroke-linejoin="round" />
+      <line x1="-15" y1="0" x2="6" y2="2" stroke="#55606b" stroke-width="1" />
+      <g class="fly-trail" stroke="#7f8a94" stroke-width="1.4" stroke-linecap="round">
+        <line x1="19" y1="-4" x2="29" y2="-4" />
+        <line x1="17" y1="3" x2="25" y2="3" />
+      </g>
+    </g>
+
+    <!-- frog -->
+    <g class="frog">
+      <ellipse cx="112" cy="118" rx="28" ry="18" fill="#3d7f30" />
+      <ellipse cx="142" cy="110" rx="50" ry="29" fill="#4f9e3d" />
+      <ellipse class="frog-belly" cx="155" cy="117" rx="31" ry="17" fill="#cfe9a0" />
+      <ellipse cx="163" cy="88" rx="38" ry="23" fill="#4f9e3d" />
+      <ellipse cx="174" cy="131" rx="13" ry="6" fill="#3d7f30" />
+      <ellipse cx="128" cy="133" rx="14" ry="5" fill="#3d7f30" />
+      <circle cx="147" cy="67" r="13" fill="#4f9e3d" />
+      <circle cx="180" cy="67" r="13" fill="#4f9e3d" />
+      <circle cx="147" cy="66" r="9" fill="#ffffff" />
+      <circle cx="180" cy="66" r="9" fill="#ffffff" />
+      <g class="frog-pupils" fill="#1d2a17">
+        <circle cx="150" cy="66" r="4.5" />
+        <circle cx="183" cy="66" r="4.5" />
+      </g>
+      <path d="M134 95 Q166 108 196 94" fill="none" stroke="#24461b" stroke-width="2.6"
+        stroke-linecap="round" />
+      <circle cx="173" cy="81" r="1.6" fill="#24461b" />
+      <circle cx="184" cy="80" r="1.6" fill="#24461b" />
+    </g>
+
+    <!-- tongue: mouth (194,95) to catch point (470,62) -->
+    <g transform="translate(194 95) rotate(-6.82)">
+      <rect class="tongue-body" x="0" y="-3.5" width="278" height="7" rx="3.5" fill="#e8577a" />
+      <circle class="tongue-tip" cx="278" cy="0" r="6.5" fill="#d43f66" />
+    </g>
+
+    <!-- the fly that gets caught -->
+    <g class="fly-caught">
+      <!-- generic paper dart (side view) with fly wings -->
+      <g class="fly-wings">
+        <ellipse cx="0" cy="-10" rx="5" ry="9" transform="rotate(-25)" fill="#cfe3f7" fill-opacity="0.75" stroke="#7f8a94" stroke-width="0.8" />
+        <ellipse cx="6" cy="-9" rx="5" ry="8" transform="rotate(20 6 -9)" fill="#cfe3f7" fill-opacity="0.75" stroke="#7f8a94" stroke-width="0.8" />
+      </g>
+      <polygon points="-15,0 13,-9 6,2" fill="#ffffff" stroke="#55606b" stroke-width="1.4"
+        stroke-linejoin="round" />
+      <polygon points="-15,0 6,2 11,8" fill="#d9dee3" stroke="#55606b" stroke-width="1.4"
+        stroke-linejoin="round" />
+      <line x1="-15" y1="0" x2="6" y2="2" stroke="#55606b" stroke-width="1" />
+      <g class="fly-trail" stroke="#7f8a94" stroke-width="1.4" stroke-linecap="round">
+        <line x1="19" y1="-4" x2="29" y2="-4" />
+        <line x1="17" y1="3" x2="25" y2="3" />
+      </g>
+    </g>
+  </svg>
+
+  <div class="job-text">
+    <p id="job-title" class="job-title">{% if active_scrapers %}Scraper is running…{% endif %}</p>
+    <div class="job-bar" aria-hidden="true"><div id="job-bar-fill" class="job-bar-fill"></div></div>
+    <p id="job-summary" class="job-summary"></p>
+    <p id="job-live" class="job-live"></p>
+    <button id="job-dismiss" class="job-dismiss" hidden>Dismiss</button>
+  </div>
+</div>
+<script type="module" src="{{ url_for('static', filename='jobBanner.js') }}"></script>

@@ -13,15 +13,7 @@
   <datalist id="known-channels-id"></datalist>
   <datalist id="known-channels-ref"></datalist>
   {% include "header.html" %}
-  {% if active_scrapers %}
-  <div class="active-banner flex-column">
-    <h3>Scraper is active</h3>
-    <div class="jumping-frog">
-      <img class="frog-icon" src="{{ url_for('static', filename='frog-icon.png') }}" alt="">
-    </div>
-  </div>
-  </div>
-  {% endif %}
+  {% include "job-banner.html" %}
   {% block main %}
   {% endblock %}
   {% include "footer.html" %}

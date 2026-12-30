@@ -1,4 +1,27 @@
+import threading
+import json
+import os
 from queue import Queue
+
+from frog.backend.core.interface_classes.JobProgress import JobProgress
+
+DEFAULT_RECHECK_HOURS = [1, 6, 24, 168, 720]
+
+# Settings of the "Measurement settings" form; saved in AppData so they
+# survive a restart (the other scraper options stay per session, as in v1.0).
+MEASUREMENT_KEYS = (
+    "recheck_hours",
+    "full_recheck",
+    "collect_profiles",
+    "media_download",
+    "media_categories",
+    "media_max_mb",
+    "collect_channel_stats",
+    "collect_comments",
+    "comments_max_posts",
+    "comments_max_per_thread",
+    "recheck_comments",
+)
 
 
 class ScrapeHandler:
@@ -12,6 +35,11 @@ class ScrapeHandler:
         self._last_scraped = {}
         self._abort_scraper = {}
         self._errors_on_scrape = 0
+        self._run_id = None  # provenance: ID of the running scrape run
+        self._run_lock = threading.Lock()
+        self._job_finished_listeners = []  # e.g. the monitoring scheduler
+        self._job_aborted = False
+        self.progress = JobProgress()  # live counters for the GUI
         for phone in phone_numbers:
             self._active_scraper[phone] = False
             self._cur_id[phone] = 0
@@ -28,6 +56,30 @@ class ScrapeHandler:
             "min_id": 0,  # Up to id x are skipped
             "hash": 0,
             "force_full": False,
+            # Re-checks (hours after publication): engagement, edits, deletions
+            "recheck_hours": list(DEFAULT_RECHECK_HOURS),
+            "full_recheck": False,  # re-request every stored message (deletion audit)
+            "max_rechecks_per_channel": 5000,
+            "date_bounds_timezone": "UTC",  # timezone of start/end date in the config
+            "collect_profiles": True,  # store user/group/channel profiles sent with messages
+            # Media: metadata is always stored; local copies only if switched on
+            "media_download": False,
+            "media_categories": [
+                "photo",
+                "video",
+                "video_note",
+                "gif",
+                "voice",
+                "audio",
+            ],
+            "media_max_mb": 20,
+            # Baustein 2: channel snapshots (1 request per channel and run) and
+            # comments of linked discussion groups (opt-in, more requests)
+            "collect_channel_stats": True,
+            "collect_comments": False,
+            "comments_max_posts": 100,
+            "comments_max_per_thread": 0,
+            "recheck_comments": True,
         }
 
     def scraper_queue(self) -> Queue:
@@ -138,6 +190,12 @@ class ScrapeHandler:
         self._cfg = new_cfg.copy()
 
     def reset_cfg(self) -> None:
+        """Reset the scraper options; the measurement settings are kept."""
+        kept = self.measurement_settings()
+        self._reset_all_cfg()
+        self._cfg.update(kept)
+
+    def _reset_all_cfg(self) -> None:
         self._cfg = {
             "offset_id": 0,
             "offset_date": None,  # Excluding specified date
@@ -149,10 +207,93 @@ class ScrapeHandler:
             "min_id": 0,  # Up to id x are skipped
             "hash": 0,
             "force_full": False,
+            # Re-checks (hours after publication): engagement, edits, deletions
+            "recheck_hours": list(DEFAULT_RECHECK_HOURS),
+            "full_recheck": False,  # re-request every stored message (deletion audit)
+            "max_rechecks_per_channel": 5000,
+            "date_bounds_timezone": "UTC",  # timezone of start/end date in the config
+            "collect_profiles": True,  # store user/group/channel profiles sent with messages
+            # Media: metadata is always stored; local copies only if switched on
+            "media_download": False,
+            "media_categories": [
+                "photo",
+                "video",
+                "video_note",
+                "gif",
+                "voice",
+                "audio",
+            ],
+            "media_max_mb": 20,
+            # Baustein 2: channel snapshots (1 request per channel and run) and
+            # comments of linked discussion groups (opt-in, more requests)
+            "collect_channel_stats": True,
+            "collect_comments": False,
+            "comments_max_posts": 100,
+            "comments_max_per_thread": 0,
+            "recheck_comments": True,
         }
+
+    def measurement_settings(self) -> dict:
+        return {key: self._cfg[key] for key in MEASUREMENT_KEYS}
+
+    def save_measurement_settings(self, path: str) -> None:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        temporary = path + ".part"
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump(self.measurement_settings(), handle, indent=2, sort_keys=True)
+        os.replace(temporary, path)
+
+    def load_measurement_settings(self, path: str) -> bool:
+        """Apply saved settings; unknown keys are ignored. False if none saved."""
+        if not os.path.exists(path):
+            return False
+        try:
+            with open(path, encoding="utf-8") as handle:
+                saved = json.load(handle)
+        except (OSError, ValueError):
+            return False
+        for key in MEASUREMENT_KEYS:
+            if key in saved:
+                self.set_cfg(key, saved[key])
+        return True
 
     def scraper_done(self, phone: str) -> None:
         if self.active_scraper(phone):
             self.set_last_scraped(self.cur_id(phone), phone)
             self.reset_cur_id(phone)
             self.reset_active_scraper(phone)
+
+    # Provenance (Baustein 1) -------------------------------------------------
+
+    def run_id(self):
+        with self._run_lock:
+            return self._run_id
+
+    def set_run_id(self, run_id: str) -> None:
+        with self._run_lock:
+            self._run_id = run_id
+
+    def add_job_finished_listener(self, callback) -> None:
+        self._job_finished_listeners.append(callback)
+
+    def notify_job_finished(self, aborted: bool = False) -> None:
+        for callback in list(self._job_finished_listeners):
+            callback(aborted)
+
+    def set_job_aborted(self) -> None:
+        with self._run_lock:
+            self._job_aborted = True
+
+    def reset_job_aborted(self) -> None:
+        with self._run_lock:
+            self._job_aborted = False
+
+    def job_aborted(self) -> bool:
+        with self._run_lock:
+            return self._job_aborted
+
+    def pop_run_id(self):
+        """Return and clear the run ID atomically (only one worker closes a run)."""
+        with self._run_lock:
+            run_id, self._run_id = self._run_id, None
+            return run_id

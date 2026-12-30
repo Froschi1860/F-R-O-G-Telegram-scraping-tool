@@ -25,9 +25,10 @@ async def check_auth_for_credentials(
             else:
                 cred.reset_authorized()
                 client_handler.reset_authorized(cred.phone())
-            await client.disconnect()
         except Exception:
             write_error_log("Unknown", traceback.format_exc())
             cred.reset_authorized()
             client_handler.reset_authorized(cred.phone())
-        await client.disconnect()
+        finally:
+            if client is not None:
+                await client.disconnect()

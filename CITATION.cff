@@ -1,0 +1,41 @@
+cff-version: 1.2.0
+message: "If you use F-R-O-G in your research, please cite it as below."
+type: software
+title: "F-R-O-G Telegram scraping tool"
+abstract: >-
+  Flexible Research-Oriented Gatherer for Telegram data. A desktop tool with a
+  graphical interface that collects messages, comments and engagement from
+  public Telegram channels and groups into a documented research database,
+  measures edits and deletions over time, and offers network, diffusion and
+  text analyses as well as data management and pseudonymised exports.
+authors:
+  - family-names: "Fröschl"
+    given-names: "Fabian"
+    orcid: "https://orcid.org/0009-0008-8500-8736"
+  - family-names: "Primig"
+    given-names: "Florian"
+    orcid: "https://orcid.org/0000-0002-2034-4367"
+version: "1.1.0"
+license: MIT
+repository-code: "https://github.com/Froschi1860/F-R-O-G-Telegram-scraping-tool"
+keywords:
+  - Telegram
+  - data collection
+  - computational social science
+  - communication research
+  - digital trace data
+references:
+  - type: article
+    title: "Introducing the FROG tool for gathering Telegram data"
+    authors:
+      - family-names: "Primig"
+        given-names: "Florian"
+      - family-names: "Fröschl"
+        given-names: "Fabian"
+    journal: "Mobile Media & Communication"
+    volume: 12
+    issue: 2
+    start: 449
+    end: 453
+    year: 2024
+    doi: "10.1177/20501579241244973"

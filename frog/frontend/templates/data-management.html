@@ -1,0 +1,55 @@
+{% extends "index.html" %}
+{% block main %}
+<main>
+  <h2>Data management</h2>
+  <article class="flex-row">
+    <section class="flex-column content-container-wide">
+      <h3>What is stored</h3>
+      <section class="content-card">
+        <div id="dm-facts" class="dm-facts">Loading…</div>
+      </section>
+    </section>
+
+    <section class="flex-column content-container-wide">
+      <h3>Data management report (DMP / GDPR documentation)</h3>
+      <section class="content-card">
+        <p>
+          Generates a report from the database: sources, volumes, collection periods,
+          personal data categories, deleted content still held, retention actions and
+          the measures built into FROG. Decisions FROG cannot know (purpose, legal basis,
+          retention period, responsibilities) are marked <strong>To be completed</strong>.
+          The headings follow common DMP templates, so you can copy text into funder or
+          ethics forms. It is not legal advice.
+        </p>
+        <button id="dm-report-preview">Preview report</button>
+        <button id="dm-report-save">Save report to output folder</button>
+        <p id="dm-report-info" class="response-field"></p>
+        <pre id="dm-report-text" class="dm-report" hidden></pre>
+      </section>
+    </section>
+
+    <section class="flex-column content-container-wide">
+      <h3>Retention and erasure</h3>
+      <section class="content-card">
+        <p>
+          Nothing is deleted automatically. Choose an action, look at the preview (counts
+          only, nothing changes), then type <code>{{ confirmation_word }}</code> to apply it.
+          Every applied action is logged below. Afterwards the database file is rewritten,
+          so erased content cannot be recovered from it. <strong>Make a backup first</strong>
+          if you might need the data again; erased data cannot be restored by FROG.
+        </p>
+        <div id="dm-actions"></div>
+      </section>
+    </section>
+
+    <section class="flex-column content-container-wide">
+      <h3>Log of retention and erasure actions</h3>
+      <section class="content-card">
+        <div id="dm-log">Loading…</div>
+      </section>
+    </section>
+  </article>
+  <script>window.FROG_CONFIRMATION_WORD = "{{ confirmation_word }}"</script>
+  <script type="module" src="{{ url_for('static', filename='dataManagement.js') }}"></script>
+</main>
+{% endblock %}

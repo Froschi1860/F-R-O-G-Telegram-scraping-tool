@@ -1,0 +1,47 @@
+<h3>Background monitoring (FROG closed)</h3>
+<section class="content-card" id="bg-section">
+  <p>
+    Windows starts FROG in the background every N minutes, even when this window is closed.
+    Each start collects the channels once (new messages, re-checks, and comments and media as set
+    in <em>Measurement settings</em>) into the same database and then ends. No window opens.
+  </p>
+  <details>
+    <summary>Requirements and limits</summary>
+    <ul>
+      <li>The computer must be switched on and you must be logged in to Windows (the screen may be locked).
+        Starts missed while the computer was off are made up once afterwards.</li>
+      <li>Sleep mode: tick "Wake the computer" and allow wake timers in the Windows power options;
+        otherwise collection pauses while the computer sleeps. For uninterrupted monitoring, use a computer
+        that does not go to sleep.</li>
+      <li>At least one account must be logged in under <em>Credentials</em>. FROG uses the first account
+        that is logged in and not in a Telegram wait time.</li>
+      <li>While this window is collecting, a background start is skipped (and the other way round).</li>
+      <li>The measurement settings are saved together with the schedule. To change them, save the schedule again.</li>
+      <li>Shorter intervals find short-lived messages more reliably but mean more requests to Telegram.
+        With many channels, 60 minutes or more is a sensible start.</li>
+    </ul>
+  </details>
+  <div>
+    <label for="bg-refs">Channels (one per line)</label>
+    <textarea id="bg-refs" rows="5" placeholder="@channel&#10;https://t.me/another"></textarea>
+    <button id="bg-use-list" type="button">Use the channels from the list above</button>
+  </div>
+  <div>
+    <label for="bg-interval">Every (minutes)</label>
+    <input type="number" id="bg-interval" min="15" step="5" value="60">
+  </div>
+  <div>
+    <label for="bg-until">Until (optional, last day)</label>
+    <input type="date" id="bg-until">
+  </div>
+  <div>
+    <input type="checkbox" id="bg-wake">
+    <label for="bg-wake">Wake the computer from sleep for each start</label>
+  </div>
+  <button id="bg-save">Start background monitoring</button>
+  <button id="bg-run-now" hidden>Run once now (test)</button>
+  <button id="bg-stop" hidden>Stop background monitoring</button>
+  <p id="bg-message" class="response-field"></p>
+  <div id="bg-status"></div>
+</section>
+<script type="module" src="{{ url_for('static', filename='backgroundMonitoring.js') }}"></script>

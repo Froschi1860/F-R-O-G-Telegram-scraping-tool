@@ -12,52 +12,85 @@ from frog.backend.core.interface_classes.NameIdMap import (
     query_all_mappings_sorted_by_ref,
 )
 from frog.backend.core.interface_classes.ErrorLog import query_error_log
+from frog.storage.privacy import ExportPrivacy, explanation_markdown
 
 null_value = "NA"
 seperator = "_"
 
 
+PRIVACY_NOTICE_FILE = "PSEUDONYMIZATION_NOTICE.md"
+
+
+def write_privacy_notice(output_dir_path: str, privacy: ExportPrivacy) -> None:
+    """Document next to pseudonymised files what was (not) pseudonymised."""
+    if not privacy.enabled:
+        return
+    with open(
+        os.path.join(output_dir_path, PRIVACY_NOTICE_FILE), "w", encoding="utf-8"
+    ) as outfile:
+        outfile.write(explanation_markdown())
+        outfile.write("\n## This export\n\n```json\n")
+        outfile.write(json.dumps(privacy.manifest(), indent=2, ensure_ascii=False))
+        outfile.write("\n```\n")
+
+
 def write_meta_to_json(
-    output_dir_path: str, channel_id: int, overwrite_existing: bool = False
+    output_dir_path: str,
+    channel_id: int,
+    overwrite_existing: bool = False,
+    privacy: ExportPrivacy = None,
 ) -> str:
+    privacy = privacy or ExportPrivacy.disabled()
     if not os.path.exists(output_dir_path):
         raise FileNotFoundError("Output directory does not exist.")
-    path = os.path.join(output_dir_path, f"{channel_id}_meta" + ".json")
+    path = os.path.join(
+        output_dir_path, f"{channel_id}_meta{privacy.file_suffix}" + ".json"
+    )
     if os.path.exists(path) and not overwrite_existing:
         return None
-    meta = query_meta_data(channel_id)
+    meta = query_meta_data(channel_id, privacy)
     if meta == None:
         raise ValueError("Invalid channel ID.")
     with open(path, "w", encoding="utf-8") as outfile:
         json.dump(meta.as_dict(), outfile, ensure_ascii=False, indent=2)
+    write_privacy_notice(output_dir_path, privacy)
     return output_dir_path
 
 
 def write_msgs_to_json(
-    output_dir_path: str, channel_id: int, overwrite_existing: bool = False
+    output_dir_path: str,
+    channel_id: int,
+    overwrite_existing: bool = False,
+    privacy: ExportPrivacy = None,
 ) -> str:
+    privacy = privacy or ExportPrivacy.disabled()
     if not os.path.exists(output_dir_path):
         raise FileNotFoundError("Output directory does not exist.")
-    path = os.path.join(output_dir_path, str(channel_id) + ".json")
+    path = os.path.join(output_dir_path, f"{channel_id}{privacy.file_suffix}.json")
     if os.path.exists(path) and not overwrite_existing:
         return None
-    msgs = query_msgs(channel_id)
+    msgs = query_msgs(channel_id, privacy)
     if msgs == None:
         raise ValueError("Invalid channel ID.")
     with open(path, "w", encoding="utf-8") as outfile:
         json.dump(msgs, outfile, ensure_ascii=False, indent=2)
+    write_privacy_notice(output_dir_path, privacy)
     return output_dir_path
 
 
 def write_msgs_to_csv(
-    output_dir_path: str, channel_id: int, overwrite_existing: bool = False
+    output_dir_path: str,
+    channel_id: int,
+    overwrite_existing: bool = False,
+    privacy: ExportPrivacy = None,
 ) -> str:
+    privacy = privacy or ExportPrivacy.disabled()
     if not os.path.exists(output_dir_path):
         raise FileNotFoundError("Output directory does not exist.")
-    path = os.path.join(output_dir_path, str(channel_id) + ".csv")
+    path = os.path.join(output_dir_path, f"{channel_id}{privacy.file_suffix}.csv")
     if os.path.exists(path) and not overwrite_existing:
         return None
-    msgs = query_msgs_as_list(channel_id)
+    msgs = query_msgs_as_list(channel_id, privacy)
     if msgs == None:
         raise ValueError("Invalid channel ID.")
     flattened_msgs, channel_keys = flatten_channel(msgs)
@@ -65,6 +98,7 @@ def write_msgs_to_csv(
         writer = csv.DictWriter(out, fieldnames=channel_keys, restval=null_value)
         writer.writeheader()
         writer.writerows(flattened_msgs)
+    write_privacy_notice(output_dir_path, privacy)
     return output_dir_path
 
 

@@ -1,6 +1,7 @@
 import { hideElement, displayElement, activateBtn, deactivateBtn, openModal, closeModal } from "./util.js"
 import { apiGet, apiDelete, getMetaData, apiPost } from "./api.js"
 import { updateKnownChannelMaps } from "./index.js"
+import { getExportPrivacy, privacyQuery, describePrivacy } from "./exportPrivacy.js"
 
 
 const handleGetMetaByIdBtnClick = async e => {
@@ -59,7 +60,7 @@ const handleExportMetaBtnClick = async e => {
     return
   }
   deactivateBtn("export-meta", "Exporting...")
-  let url = `/data/export-meta?channel_id=${channelId}`
+  let url = `/data/export-meta?channel_id=${channelId}` + privacyQuery()
   responseField.innerHTML = "Exporting data..."
   let res = await apiGet(url)
   if (res.status === 300) {
@@ -92,7 +93,7 @@ const handleExportMetaBtnClick = async e => {
     return
   }
   if (res.status === 200) {
-    responseField.innerHTML = `Export successful. Output directory: ${res.path}`
+    responseField.innerHTML = `Export successful. ${describePrivacy(res.pseudonymized, res.key_mode)} Output directory: ${res.path}`
     activateBtn("export-meta", handleExportMetaBtnClick, "Export meta as JSON")
     return
   }
@@ -193,6 +194,33 @@ const handleExportNameIdMappingsBtnClick = async e => {
   responseField.innerHTML = res.message
 }
 
+const handleExportDatasetBtnClick = async e => {
+  const responseField = document.getElementById("export-dataset-info")
+  const privacy = getExportPrivacy()
+  const includeReconstructions = document.getElementById("export-include-reconstructions").checked
+  const redactDeleted = document.getElementById("export-redact-deleted").checked
+  if (includeReconstructions && redactDeleted) {
+    return responseField.innerHTML = "Reconstructed messages cannot be exported while deleted content is redacted. Please choose one option."
+  }
+  deactivateBtn("export-dataset-btn", "Exporting...")
+  responseField.innerHTML = "Exporting research dataset..."
+  const res = await apiPost("/data/export-dataset", {
+    ...privacy,
+    include_reconstructions: includeReconstructions,
+    redact_deleted: redactDeleted,
+    parquet: document.getElementById("export-parquet")?.checked || false
+  })
+  activateBtn("export-dataset-btn", handleExportDatasetBtnClick, "Export research dataset")
+  if (res.status === 201) {
+    const rows = Object.values(res.rows).reduce((a, b) => a + b, 0)
+    return responseField.innerHTML = `Export successful (${rows} rows in ${Object.keys(res.rows).length} files). ${describePrivacy(res.pseudonymized, res.key_mode)} Folder: ${res.path}`
+  }
+  if (res.status === 400) return responseField.innerHTML = `Error: ${res.message}`
+  if (res.status === 409) return responseField.innerHTML = "Error: Output directory does not exist."
+  responseField.innerHTML = "Error: Internal server error. Refer to error log."
+}
+
+activateBtn("export-dataset-btn", handleExportDatasetBtnClick, "Export research dataset")
 activateBtn("export-mappings-btn", handleExportNameIdMappingsBtnClick, "Export")
 activateBtn("delete-mappings-btn", handleDeleteNameIdMappingsBtnClick, "Delete")
 activateBtn("export-meta", handleExportMetaBtnClick, "Export meta as JSON")
