@@ -835,3 +835,63 @@ def test_background_monitoring_routes_and_entry_point(tmp_path: Path) -> None:
     assert result["deleted"] == [200, None, False, False]
     assert result["unsupported"] == [201, False]
     assert result["entry"] == [0, True]
+
+
+EMPTY_SCRIPT = textwrap.dedent("""
+    import json, os, sys, types
+    sys.executable = sys.argv[1]
+    webview = types.ModuleType("webview")
+    webview.token = "test-token"
+    webview.create_window = lambda *args, **kwargs: object()
+    sys.modules["webview"] = webview
+
+    from frog.backend import configure_json_encoder
+    configure_json_encoder()
+    from frog.backend.core import app
+
+    app.config["PROPAGATE_EXCEPTIONS"] = False
+    client = app.test_client()
+    client.set_cookie("webview-token", "test-token")
+    failures = []
+    pages = sorted(
+        rule.rule for rule in app.url_map.iter_rules()
+        if "GET" in rule.methods and "<" not in rule.rule
+        and not rule.rule.startswith("/static")
+    )
+    for url in pages:
+        status = client.get(url).status_code
+        if status >= 500:
+            failures.append(["GET", url, status])
+    # Read-only or output-writing actions a user can click on a fresh install
+    for url, body in [
+        ("/data-management/report", {}),
+        ("/data-management/retention/preview", {"action": "erase_deleted_content", "days": 30}),
+        ("/analysis/network/export", {}),
+        ("/analysis/cascades/export", {}),
+        ("/analysis/explore/export", {}),
+        ("/analysis/snowball/propose", {}),
+        ("/data/export-dataset", {}),
+    ]:
+        status = client.post(url, json=body).status_code
+        if status >= 500:
+            failures.append(["POST", url, status])
+    print(json.dumps({"pages": len(pages), "failures": failures}))
+    sys.stdout.flush()
+    os._exit(0)
+    """)
+
+
+def test_every_page_works_with_an_empty_database(tmp_path: Path) -> None:
+    """A fresh install has no channels, runs or credentials: no page may fail."""
+    completed = subprocess.run(
+        [sys.executable, "-c", EMPTY_SCRIPT, str(tmp_path / "python")],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    result = json.loads(completed.stdout.strip().splitlines()[-1])
+    assert result["pages"] >= 30
+    assert result["failures"] == []

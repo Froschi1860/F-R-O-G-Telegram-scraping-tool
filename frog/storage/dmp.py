@@ -50,7 +50,10 @@ def _mb(size: int) -> str:
 
 
 def _scalar(db: Database, sql: str, *params: Any) -> Any:
-    return db.connection().execute(sql, params).fetchone()[0]
+    """First column of the first row, or None if the query returns no row
+    (e.g. "the latest run" in a database without runs)."""
+    row = db.connection().execute(sql, params).fetchone()
+    return None if row is None else row[0]
 
 
 def _n(value: Any) -> str:

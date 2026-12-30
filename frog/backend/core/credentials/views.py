@@ -85,12 +85,17 @@ async def credentials_route_root(
 @credentials_route.route("/edit", methods=["GET", "PUT"])
 def credentials_route_edit(scrape_handler=scrape_handler):
     if request.method == "GET":
-        phone = request.args.get("phone", int)
-        if phone == None:
+        phone = request.args.get("phone")
+        if not phone:
             return make_response({"message": "No phone number given."}, 400)
+        credentials = query_credentials(phone)
+        if credentials is None:
+            return make_response(
+                {"message": "No credentials for this phone number."}, 404
+            )
         return render_template(
             "edit-credentials.html",
-            credentials=query_credentials(phone).as_dict(),
+            credentials=credentials.as_dict(),
             active_scrapers=scrape_handler.any_active_scraper(),
         )
     phone = request.json.get("phone")

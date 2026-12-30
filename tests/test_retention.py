@@ -540,3 +540,12 @@ def test_cli_dmp_and_retention(
         )
     finally:
         check.close()
+
+
+def test_report_on_an_empty_database(db: Database, tmp_path: Path) -> None:
+    """Regression: the report failed on a fresh install without any scrape run."""
+    paths = StoragePaths(database=db.path, media_dir=tmp_path / "media")
+    facts = report_facts(db, paths)
+    assert facts["messages"] == 0 and facts["latest_config"] in (None, {})
+    text = data_management_report(db, paths)
+    assert "To be completed by the research team" in text
